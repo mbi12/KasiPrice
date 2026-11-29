@@ -351,9 +351,6 @@ function renderServicesCatalog() {
               <span>${priceHint}</span>
               <strong>${formatPula(startPrice)}</strong>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" data-quick-book="${esc(s.id)}">
-              Book
-            </button>
           </div>
         </div>
       </article>`;
@@ -362,12 +359,6 @@ function renderServicesCatalog() {
 
   grid.querySelectorAll('[data-open-detail]').forEach((el) => {
     el.addEventListener('click', () => openServiceDetailModal(el.dataset.openDetail));
-  });
-  grid.querySelectorAll('[data-quick-book]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const st = store.state.styles.find((x) => x.id === btn.dataset.quickBook);
-      if (st) jumpToBook(st.id, st.defaultSize, st.defaultLength);
-    });
   });
 }
 
@@ -422,12 +413,9 @@ function renderServiceDetailModal() {
         : ''
     }
 
-    <div class="form-row-2">
+    <div class="form-row-2 single">
       <button type="button" class="btn btn-secondary full-width" id="detailAskChatBtn">
         Ask Salon About Style
-      </button>
-      <button type="button" class="btn btn-primary full-width" id="detailBookNowBtn">
-        Book Now — ${formatPula(price)}
       </button>
     </div>
   `;
@@ -439,10 +427,6 @@ function renderServiceDetailModal() {
   document.getElementById('detailLenSel')?.addEventListener('change', (e) => {
     ui.detailLength = e.target.value;
     renderServiceDetailModal();
-  });
-  document.getElementById('detailBookNowBtn')?.addEventListener('click', () => {
-    closeModal('styleDetailModal');
-    jumpToBook(s.id, ui.detailSize, ui.detailLength);
   });
   document.getElementById('detailAskChatBtn')?.addEventListener('click', () => {
     closeModal('styleDetailModal');
@@ -473,7 +457,7 @@ function renderPricesView() {
         const cells = lengthKeys
           .map(
             (len) =>
-              `<td><button type="button" class="price-cell-btn" data-matrix-book="${esc(sizeId)}:${esc(len)}">${formatPula(row[len])}</button></td>`
+              `<td class="price-cell">${formatPula(row[len])}</td>`
           )
           .join('');
         return `
@@ -484,12 +468,6 @@ function renderPricesView() {
       })
       .join('');
 
-    tbody.querySelectorAll('[data-matrix-book]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const [sizeId, lengthId] = btn.dataset.matrixBook.split(':');
-        jumpToBook('', sizeId, lengthId);
-      });
-    });
   }
 
   const flatEl = document.getElementById('flatSpecialtyPrice');
@@ -532,19 +510,14 @@ function renderHairstylesPrices() {
               <span class="muted-text">Flat Rate</span>
               <strong class="price-big">${formatPula(flat)}</strong>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" data-style-book="${esc(s.id)}">
-              Book This Style
-            </button>
           </div>`;
       } else {
         const rows = sizeEntries
           .map(([sizeId, row]) => {
             const cells = lengthKeys
-              .map(
+                .map(
                 (len) =>
-                  `<td><button type="button" class="price-cell-btn" data-style-book="${esc(
-                    s.id
-                  )}:${esc(sizeId)}:${esc(len)}">${formatPula(calculateStylePrice(s, sizeId, len))}</button></td>`
+                  `<td class="price-cell">${formatPula(calculateStylePrice(s, sizeId, len))}</td>`
               )
               .join('');
             return `
@@ -588,16 +561,6 @@ function renderHairstylesPrices() {
 
   grid.querySelectorAll('[data-open-detail]').forEach((el) => {
     el.addEventListener('click', () => openServiceDetailModal(el.dataset.openDetail));
-  });
-  grid.querySelectorAll('[data-style-book]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const parts = btn.dataset.styleBook.split(':');
-      if (parts.length === 1) {
-        jumpToBook(parts[0], 'medium', 'midback');
-      } else {
-        jumpToBook(parts[0], parts[1], parts[2]);
-      }
-    });
   });
 }
 
@@ -1777,9 +1740,6 @@ function bindEvents() {
   // Prices & Estimator
   document.getElementById('viewPosterPhotoBtn')?.addEventListener('click', () =>
     openModal('priceSheetModal')
-  );
-  document.getElementById('bookFlatSpecialtyBtn')?.addEventListener('click', () =>
-    jumpToBook('', 'medium', 'midback')
   );
 
   // Booking form controls
