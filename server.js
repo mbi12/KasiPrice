@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   hashPassword,
   verifyPassword,
@@ -937,3 +937,23 @@ function lengthLabelOf(id) {
 }
 
 export { createApp as default };
+
+// Allow running locally via `npm start` (Vercel uses api/index.js instead).
+const isMain =
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMain) {
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.HOST || '0.0.0.0';
+  createApp()
+    .then((app) =>
+      app.listen(port, host, () => {
+        console.log(`Nicole Beauty Parlour running on http://${host}:${port}`);
+      })
+    )
+    .catch((err) => {
+      console.error('Failed to start server:', err.message);
+      process.exit(1);
+    });
+}
