@@ -184,6 +184,38 @@ export class SalonStore {
     }
   }
 
+  async registerClient({ name, phone, password, remember = true }) {
+    const cleanName = String(name || '').trim();
+    const cleanPhone = normalizePhoneClient(phone);
+    if (!cleanName || !cleanPhone || !password) {
+      return { ok: false, error: 'Please enter your name, phone number and password.' };
+    }
+    if (String(password).length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters.' };
+    }
+    try {
+      const res = await fetch('/api/client/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: cleanName, phone: cleanPhone, password })
+      });
+      if (res.ok || res.status === 201) {
+        const data = await res.json();
+        const session = {
+          authenticated: true,
+          token: data.token,
+          client: data.client || { name: cleanName, phone: cleanPhone, displayPhone: `+267 ${cleanPhone}` }
+        };
+        this.saveClientSession(session, remember);
+        return { ok: true, client: session.client };
+      }
+      const errData = await res.json().catch(() => ({}));
+      return { ok: false, error: errData.error || 'Could not create your account.' };
+    } catch {
+      return { ok: false, error: 'Cannot reach the server. Please try again.' };
+    }
+  }
+
   async loginAdmin({ phone, password, remember = true }) {
     const cleanPhone = normalizePhoneClient(phone);
     if (!cleanPhone || !password) {

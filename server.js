@@ -513,6 +513,34 @@ export async function createApp() {
     });
   });
 
+  // ---- Client registration (create an account, like Facebook sign-up) ----
+  app.post('/api/client/register', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    if (!TOKEN_SECRET) {
+      return res.status(503).json({ error: 'Client accounts are not configured on this deployment.' });
+    }
+    const { name, phone, password } = req.body || {};
+    const cleanName = String(name || '').trim();
+    const clean = normalizePhone(phone || '');
+    if (!cleanName || !clean) {
+      return res.status(400).json({ error: 'Please enter your name and phone number.' });
+    }
+    if (!password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    const existing = await storage.getClient(clean);
+    if (existing) {
+      return res.status(409).json({ error: 'An account with this phone number already exists. Please log in instead.' });
+    }
+    await storage.setClient(clean, { name: cleanName, passwordHash: hashPassword(String(password)) });
+    const token = signClientToken(clean, TOKEN_SECRET);
+    res.status(201).json({
+      token,
+      expiresIn: 12 * 60 * 60 * 1000,
+      client: { phone: clean, name: cleanName, displayPhone: `+267 ${clean}` }
+    });
+  });
+
   // Client session check (for restoring a signed-in state on load).
   app.get('/api/client/session', (req, res) => {
     const payload = requireClientAuth(req, res);
