@@ -166,8 +166,6 @@
           <nav class="desktop-nav" aria-label="Main Navigation">
             <button type="button" class="nav-link active" data-tab="services">Services</button>
             <button type="button" class="nav-link" data-tab="prices">Price List</button>
-            <button type="button" class="nav-link" data-tab="book">Book Chair</button>
-            <button type="button" class="nav-link" data-tab="account">Account</button>
             <button type="button" class="nav-link" data-tab="messages">
               Contact
               <span id="desktopUnreadBadge" class="count-pill hidden">0</span>
@@ -200,12 +198,6 @@
                   Transparent official BWP pricing, tension-free parting, and real-time chair booking with instant confirmation.
                 </p>
               </div>
-            </div>
-
-            <div class="salon-intro-cta">
-              <button type="button" class="btn btn-primary" data-goto-tab="book">
-                Book Appointment
-              </button>
             </div>
           </div>
 
@@ -298,7 +290,7 @@
                 </div>
                 <div class="flat-rate-right">
                   <strong class="price-big" id="flatSpecialtyPrice"></strong>
-                  <button type="button" class="btn btn-primary btn-sm" id="bookFlatSpecialtyBtn">Book Specialty</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="bookFlatSpecialtyBtn">View Specialty</button>
                 </div>
               </div>
             </div>
@@ -316,218 +308,6 @@
           </div>
         </section>
 
-        <!-- ==================== VIEW 3: BOOK CHAIR & MY BOOKINGS ==================== -->
-        <section id="view-book" class="view" aria-label="Book Appointment">
-          <div class="page-head">
-            <div>
-              <h2>Book Your Appointment</h2>
-              <p class="muted-text">Real-time braider availability — booked slots are automatically locked.</p>
-            </div>
-          </div>
-
-          <div class="booking-grid">
-            <!-- Left: Clean Booking Form -->
-            <form id="bookingForm" class="booking-form-stack">
-              <!-- Step 1: Hairstyle & Size/Length -->
-              <div class="card">
-                <div class="step-header">
-                  <span class="step-badge">1</span>
-                  <h3>Select Service, Size &amp; Length</h3>
-                </div>
-
-                <div class="field">
-                  <label for="bookStyleSelect">Hairstyle</label>
-                  <select id="bookStyleSelect" class="input-select"></select>
-                </div>
-
-                <div id="bookSelectedPreview" class="selected-service-row"></div>
-
-                <div id="bookMatrixSelectors" class="mt-14">
-                  <div class="form-row-2">
-                    <div class="field">
-                      <label for="bookSizeSelect">Braid Size</label>
-                      <select id="bookSizeSelect" class="input-select"></select>
-                    </div>
-                    <div class="field">
-                      <label for="bookLengthSelect">Braid Length</label>
-                      <select id="bookLengthSelect" class="input-select"></select>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="field mt-12">
-                  <label for="bookColorSelect">Hair Extension Shade</label>
-                  <select id="bookColorSelect" class="input-select"></select>
-                </div>
-              </div>
-
-              <!-- Step 2: Braider, Date & Available Time -->
-              <div class="card">
-                <div class="step-header">
-                  <span class="step-badge">2</span>
-                  <h3>Choose Braider, Date &amp; Available Time</h3>
-                </div>
-
-                <div class="braiders-grid" id="bookStylistGrid"></div>
-
-                <div class="field mt-14">
-                  <label>Appointment Date</label>
-                  <div class="date-strip" id="bookDateStrip"></div>
-                </div>
-
-                <div class="field mt-14">
-                  <label>Available Start Time <span class="muted-inline">(greyed slots are already booked)</span></label>
-                  <div class="slots-grid" id="bookSlotsGrid"></div>
-                </div>
-              </div>
-
-              <!-- Step 3: Optional Extras & Client Info -->
-              <div class="card">
-                <div class="step-header">
-                  <span class="step-badge">3</span>
-                  <h3>Extras, Contact &amp; Payment</h3>
-                </div>
-
-                <div class="field">
-                  <label>Optional Add-Ons</label>
-                  <div class="addons-list" id="bookAddonsList"></div>
-                </div>
-
-                <div class="promo-row mt-12">
-                  <input
-                    type="text"
-                    id="bookPromoInput"
-                    class="input-text"
-                    placeholder="Promo code"
-                    autocomplete="off"
-                  />
-                  <button type="button" class="btn btn-secondary" id="applyPromoBtn">Apply</button>
-                </div>
-                <p id="promoFeedbackText" class="feedback-line"></p>
-
-                <div class="form-row-2 mt-14">
-                  <div class="field">
-                    <label for="clientNameInput">Your Full Name *</label>
-                    <input
-                      type="text"
-                      id="clientNameInput"
-                      class="input-text"
-                      required
-                      placeholder="e.g. Boitumelo K."
-                    />
-                  </div>
-                  <div class="field">
-                    <label for="clientPhoneInput">Mobile / WhatsApp Number *</label>
-                    <input
-                      type="tel"
-                      id="clientPhoneInput"
-                      class="input-text"
-                      required
-                      placeholder="e.g. 72 123 456"
-                    />
-                  </div>
-                </div>
-
-                <div class="field mt-12">
-                  <label for="clientPasswordInput">Password (optional)</label>
-                  <div class="pass-input-wrap">
-                    <input
-                      type="password"
-                      id="clientPasswordInput"
-                      class="input-text"
-                      autocomplete="new-password"
-                      placeholder="Set a password once to sign in and view your appointments"
-                    />
-                    <button
-                      type="button"
-                      id="toggleClientPassBtn"
-                      class="eye-toggle"
-                      aria-label="Show or hide password"
-                    >
-                      Show
-                    </button>
-                  </div>
-                  <p class="muted-inline">
-                    Leave blank if you already have an account. Set it on your first
-                    booking to create your account, then sign in with phone + password.
-                  </p>
-                </div>
-
-                <div class="field mt-12">
-                  <label for="paymentMethodSelect">How would you like to pay?</label>
-                  <select id="paymentMethodSelect" class="input-select">
-                    <option value="Orange Money">Orange Money</option>
-                    <option value="MyZaka">MyZaka</option>
-                    <option value="Smega">Smega</option>
-                    <option value="FNB eWallet">FNB eWallet</option>
-                    <option value="Pay at Salon (Cash / Card)">Pay at Salon (Cash / Card)</option>
-                  </select>
-                </div>
-
-                <div class="field mt-12">
-                  <label for="bookingNotesInput">Notes for Braider (optional)</label>
-                  <textarea
-                    id="bookingNotesInput"
-                    class="input-textarea"
-                    rows="2"
-                    placeholder="Tender edges, house-call address, specific curl blend..."
-                  ></textarea>
-                </div>
-
-                <div class="checkout-summary mt-16" id="bookingSummaryRows"></div>
-
-                <button type="submit" id="confirmBookingBtn" class="btn btn-primary btn-lg full-width mt-14">
-                  Confirm Appointment
-                </button>
-              </div>
-            </form>
-
-            <!-- Right: Client "My Bookings" — sign in with phone + password, or look up by phone -->
-            <aside class="side-stack">
-              <div class="card">
-                <h3>My Appointments</h3>
-
-                <!-- Signed-in client bar -->
-                <div id="clientSessionBar" class="hidden">
-                  <div class="admin-status-line">
-                    <span class="status-pill status-completed">Signed In</span>
-                    <span id="clientSessionName" class="muted-text"></span>
-                  </div>
-                  <div class="form-row-2 mt-12">
-                    <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="account">
-                      My Account
-                    </button>
-                    <button type="button" class="btn btn-danger-outline btn-sm" id="clientLogoutBtn">
-                      Sign Out
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Sign-in link (full login panel lives in the Account tab) -->
-                <div id="clientLookupBlock">
-                  <p class="muted-text mb-12">
-                    Sign in to your account to manage appointments, or enter your
-                    phone number to look up your bookings.
-                  </p>
-                  <button type="button" class="btn btn-primary btn-sm full-width mb-12" data-goto-tab="account">
-                    Sign In to Account
-                  </button>
-                  <div class="promo-row">
-                    <input
-                      type="tel"
-                      id="lookupPhoneInput"
-                      class="input-text"
-                      placeholder="Enter your phone number"
-                    />
-                    <button type="button" class="btn btn-secondary" id="lookupPhoneBtn">Find</button>
-                  </div>
-                </div>
-
-                <div id="clientBookingsList" class="bookings-mini-stack mt-14"></div>
-              </div>
-            </aside>
-          </div>
-        </section>
 
         <!-- ==================== VIEW 4: CONTACT THE SALON ==================== -->
         <section id="view-messages" class="view" aria-label="Contact the salon">
@@ -578,10 +358,6 @@
                   <strong>Gaborone, Botswana</strong>
                 </div>
               </div>
-
-              <button type="button" class="btn btn-secondary full-width mt-14" data-goto-tab="book">
-                Book an Appointment
-              </button>
             </div>
           </div>
         </section>
@@ -607,16 +383,16 @@
 
                 <!-- Log In / Create Account tabs -->
                 <div class="seg-tabs" id="acctTabs" role="tablist">
-                  <button type="button" class="seg-tab active" data-acct-mode="login" role="tab">
+                  <button type="button" class="seg-tab" data-acct-mode="login" role="tab">
                     Log In
                   </button>
-                  <button type="button" class="seg-tab" data-acct-mode="signup" role="tab">
+                  <button type="button" class="seg-tab active" data-acct-mode="signup" role="tab">
                     Create Account
                   </button>
                 </div>
 
                 <!-- Log In form (phone + password only) -->
-                <form id="acctLoginForm" class="login-form">
+                <form id="acctLoginForm" class="login-form hidden">
                   <div class="field">
                     <label for="acctLoginPhone">Phone Number</label>
                     <div class="phone-input-wrap">
@@ -655,7 +431,7 @@
                 </form>
 
                 <!-- Create Account form -->
-                <form id="acctSignupForm" class="login-form hidden">
+                <form id="acctSignupForm" class="login-form">
                   <div class="field">
                     <label for="acctSignupName">Full Name</label>
                     <input
@@ -718,9 +494,6 @@
                   <p class="muted-text" id="acctProfilePhone"></p>
                 </div>
                 <div class="admin-quick-btns">
-                  <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="book">
-                    Book Appointment
-                  </button>
                   <button type="button" class="btn btn-danger-outline btn-sm" id="acctLogoutBtn">
                     Sign Out
                   </button>
@@ -1076,19 +849,6 @@
         <button type="button" class="bottom-tab" data-tab="prices">
           <svg viewBox="0 0 22 22" fill="none"><rect x="4" y="3" width="14" height="16" rx="2.2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 8H14.5M7.5 11.5H14.5M7.5 15H11.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           <span>Prices</span>
-        </button>
-
-        <button type="button" class="bottom-tab" data-tab="book">
-          <svg viewBox="0 0 22 22" fill="none"><rect x="3" y="4.5" width="16" height="14.5" rx="2.2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 2.8V6M14.5 2.8V6M3 9H19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-          <span>Book</span>
-        </button>
-
-        <button type="button" class="bottom-tab" data-tab="account">
-          <div class="rel-icon">
-            <svg viewBox="0 0 22 22" fill="none"><circle cx="11" cy="7.5" r="3.4" stroke="currentColor" stroke-width="1.7"/><path d="M4.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span id="acctBadgeDot" class="badge-dot hidden">0</span>
-          </div>
-          <span>Account</span>
         </button>
 
         <button type="button" class="bottom-tab" data-tab="messages">

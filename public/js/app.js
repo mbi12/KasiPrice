@@ -177,6 +177,9 @@ function showConfirmModal({ title, message, confirmLabel = 'Done', onConfirm = n
 
 /* ================= NAVIGATION & MODALS ================= */
 function switchTab(tabId) {
+  // Ignore tabs whose view no longer exists (e.g. the removed booking
+  // section) so stale callers can never blank out the screen.
+  if (!document.getElementById(`view-${tabId}`)) return;
   ui.activeTab = tabId;
   document.querySelectorAll('.view').forEach((v) => {
     v.classList.toggle('active', v.id === `view-${tabId}`);
@@ -348,7 +351,7 @@ function renderServicesCatalog() {
               <strong>${formatPula(startPrice)}</strong>
             </div>
             <button type="button" class="btn btn-primary btn-sm" data-quick-book="${esc(s.id)}">
-              Book
+              Details
             </button>
           </div>
         </div>
@@ -422,9 +425,6 @@ function renderServiceDetailModal() {
       <button type="button" class="btn btn-secondary full-width" id="detailAskChatBtn">
         Ask Salon About Style
       </button>
-      <button type="button" class="btn btn-primary full-width" id="detailBookNowBtn">
-        Book Now — ${formatPula(price)}
-      </button>
     </div>
   `;
 
@@ -435,10 +435,6 @@ function renderServiceDetailModal() {
   document.getElementById('detailLenSel')?.addEventListener('change', (e) => {
     ui.detailLength = e.target.value;
     renderServiceDetailModal();
-  });
-  document.getElementById('detailBookNowBtn')?.addEventListener('click', () => {
-    closeModal('styleDetailModal');
-    jumpToBook(s.id, ui.detailSize, ui.detailLength);
   });
   document.getElementById('detailAskChatBtn')?.addEventListener('click', () => {
     closeModal('styleDetailModal');
@@ -459,7 +455,7 @@ function renderPricesView() {
         const cells = lengthKeys
           .map(
             (len) =>
-              `<td><button type="button" class="price-cell-btn" data-matrix-book="${esc(sizeId)}:${esc(len)}">${formatPula(row[len])}</button></td>`
+              `<td><span class="price-cell-num">${formatPula(row[len])}</span></td>`
           )
           .join('');
         return `
@@ -470,12 +466,6 @@ function renderPricesView() {
       })
       .join('');
 
-    tbody.querySelectorAll('[data-matrix-book]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const [sizeId, lengthId] = btn.dataset.matrixBook.split(':');
-        jumpToBook('', sizeId, lengthId);
-      });
-    });
   }
 
   const flatEl = document.getElementById('flatSpecialtyPrice');
@@ -519,7 +509,7 @@ function renderHairstylesPrices() {
               <strong class="price-big">${formatPula(flat)}</strong>
             </div>
             <button type="button" class="btn btn-primary btn-sm" data-style-book="${esc(s.id)}">
-              Book This Style
+              View Details
             </button>
           </div>`;
       } else {
@@ -600,12 +590,18 @@ function lengthLabel(lenId) {
 }
 
 /* ================= VIEW 3: BOOKING & SLOT AVAILABILITY ================= */
+// The booking section was removed. The former "Book" entry points now open the
+// style detail modal (style, size/length and price, plus "Ask Salon" contact)
+// so they stay useful instead of dead.
 function jumpToBook(styleId, sizeId = 'medium', lengthId = 'midback') {
-  ui.bookStyleId = styleId;
-  ui.bookSize = sizeId || 'medium';
-  ui.bookLength = lengthId || 'midback';
-  switchTab('book');
-  renderBookingView();
+  const targetId = styleId || store.state.styles.find((s) => s.active !== false)?.id;
+  if (!targetId) return;
+  openServiceDetailModal(targetId);
+  if (sizeId) {
+    ui.detailSize = sizeId;
+    ui.detailLength = lengthId;
+    renderServiceDetailModal();
+  }
 }
 
 function getBookingCalculation() {
@@ -677,6 +673,8 @@ function ensureOpenTimeSlot() {
 }
 
 async function renderBookingView() {
+  // The booking section was removed — nothing to render.
+  if (!document.getElementById('view-book')) return;
   const styles = store.state.styles.filter((s) => s.active !== false);
   if (!styles.some((s) => s.id === ui.bookStyleId) && styles[0]) {
     ui.bookStyleId = styles[0].id;
@@ -1010,7 +1008,7 @@ async function renderAccountView() {
   const matches = await store.fetchMyBookings();
   const cleanPhone = normalizePhoneClient(c.phone || '');
   if (!matches.length) {
-    listEl.innerHTML = `<p class="muted-text">You have no appointments yet. <button type="button" class="link-btn" data-goto-tab="book">Book your first appointment</button></p>`;
+    listEl.innerHTML = `<p class="muted-text">You have no appointments yet.</p>`;
     return;
   }
 
@@ -1726,7 +1724,6 @@ async function renderAll() {
   renderOpenStatus();
   renderServicesCatalog();
   renderPricesView();
-  await renderBookingView();
   renderContact();
   await renderAccountView();
   await renderAdminView();
