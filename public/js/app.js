@@ -629,9 +629,47 @@ function isSlotTaken(time) {
   return store.isSlotBooked(ui.bookStylistId, ui.bookDate, time);
 }
 
+// Today's calendar date (YYYY-MM-DD) in the salon timezone.
+function getTodayIso() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: SALON_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  })
+    .format(new Date())
+    .split('-')
+    .join('-');
+}
+
+function slotToMinutes(time) {
+  const [h, m] = String(time).split(':').map(Number);
+  return h * 60 + m;
+}
+
+function getSalonNowMinutes() {
+  const s = new Intl.DateTimeFormat('en-GB', {
+    timeZone: SALON_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  })
+    .format(new Date());
+  const [h, m] = s.split(':').map(Number);
+  return h * 60 + m;
+}
+
+// A slot is in the past only when the selected date is today and the slot time
+// has already elapsed (in the salon timezone).
+function isSlotPast(time, isoDate) {
+  if (isoDate !== getTodayIso()) return false;
+  return slotToMinutes(time) <= getSalonNowMinutes();
+}
+
 function ensureOpenTimeSlot() {
-  if (isSlotTaken(ui.bookTime)) {
-    const free = TIME_SLOTS.find((t) => !isSlotTaken(t));
+  const future = TIME_SLOTS.filter((t) => !isSlotPast(t, ui.bookDate));
+  if (isSlotTaken(ui.bookTime) || isSlotPast(ui.bookTime, ui.bookDate)) {
+    const free = future.find((t) => !isSlotTaken(t));
     if (free) ui.bookTime = free;
   }
 }
@@ -749,7 +787,9 @@ async function renderBookingView() {
 
   const slotsGrid = document.getElementById('bookSlotsGrid');
   if (slotsGrid) {
-    slotsGrid.innerHTML = TIME_SLOTS.map((t) => {
+    // Hide slots that have already passed for today.
+    const visibleSlots = TIME_SLOTS.filter((t) => !isSlotPast(t, ui.bookDate));
+    slotsGrid.innerHTML = visibleSlots.map((t) => {
       const taken = isSlotTaken(t);
       const isSelected = !taken && ui.bookTime === t;
       return `
@@ -763,6 +803,9 @@ async function renderBookingView() {
         renderBookingView();
       });
     });
+    if (visibleSlots.length === 0) {
+      slotsGrid.innerHTML = '<p class="muted-inline">No more slots today — pick another date.</p>';
+    }
   }
 
   const addonsList = document.getElementById('bookAddonsList');
@@ -798,7 +841,7 @@ async function renderBookingView() {
 
   // Determine the selected braider and whether any free slot remains.
   const selectedStylist = STYLISTS.find((s) => s.id === ui.bookStylistId) || STYLISTS[0];
-  const hasFreeSlot = TIME_SLOTS.some((t) => !isSlotTaken(t));
+  const hasFreeSlot = TIME_SLOTS.some((t) => !isSlotPast(t, ui.bookDate) && !isSlotTaken(t));
 
   const confirmBtn = document.getElementById('confirmBookingBtn');
   if (confirmBtn) {
@@ -1166,8 +1209,12 @@ async function renderAdminView() {
 
     bkListEl.querySelectorAll('[data-status-sel]').forEach((sel) => {
       sel.addEventListener('change', async (e) => {
-        await store.updateBookingStatus(sel.dataset.statusSel, { status: e.target.value });
-        showToast(`Status updated to ${e.target.value}`);
+        try {
+          await store.updateBookingStatus(sel.dataset.statusSel, { status: e.target.value });
+          showToast(`Status updated to ${e.target.value}`);
+        } catch (err) {
+          showToast(err.message || 'Could not update the booking status.');
+        }
       });
     });
     bkListEl.querySelectorAll('[data-admin-receipt]').forEach((btn) => {
@@ -1219,8 +1266,12 @@ async function renderAdminView() {
         const st = styles.find((x) => x.id === btn.dataset.toggleStyleVis);
         if (!st) return;
         const next = st.active === false;
-        await store.updateStyle(st.id, { active: next });
-        showToast(next ? 'Service visible to clients' : 'Service hidden from public catalog');
+        try {
+          await store.updateStyle(st.id, { active: next });
+          showToast(next ? 'Service visible to clients' : 'Service hidden from public catalog');
+        } catch (err) {
+          showToast(err.message || 'Could not update the service.');
+        }
       });
     });
     stListEl.querySelectorAll('[data-edit-style]').forEach((btn) => {
@@ -1232,8 +1283,12 @@ async function renderAdminView() {
           showToast('Keep at least 2 services in catalog');
           return;
         }
-        await store.deleteStyle(btn.dataset.delStyle);
-        showToast('Service deleted');
+        try {
+          await store.deleteStyle(btn.dataset.delStyle);
+          showToast('Service deleted');
+        } catch (err) {
+          showToast(err.message || 'Could not delete the service.');
+        }
       });
     });
   }
@@ -1313,20 +1368,40 @@ async function renderAdminView() {
     });
     promosEl.querySelectorAll('[data-toggle-promo]').forEach((b) => {
       b.addEventListener('click', async () => {
-        await store.togglePromotion(b.dataset.togglePromo);
-        showToast('Promo updated');
+        try {
+          await store.togglePromotion(b.dataset.togglePromo);
+          showToast('Promo updated');
+        } catch (err) {
+          showToast(err.message || 'Could not update the promo.');
+        }
       });
     });
     promosEl.querySelectorAll('[data-del-promo]').forEach((b) => {
       b.addEventListener('click', async () => {
-        await store.deletePromotion(b.dataset.delPromo);
-        showToast('Promo deleted');
+        try {
+          await store.deletePromotion(b.dataset.delPromo);
+          showToast('Promo deleted');
+        } catch (err) {
+          showToast(err.message || 'Could not delete the promo.');
+        }
       });
     });
   }
 
-  // Pane 3B: Braid Size × Length Price Matrix Editor
-  renderMatrixEditor();
+// Fill both admin category dropdowns from CATEGORIES so they never drift from
+// the catalog (previously hardcoded and missing "Twists").
+function fillCategorySelects() {
+  for (const id of ['newStyleCategory', 'editStyleCategorySelect']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.innerHTML = CATEGORIES.map(
+      (c) => `<option value="${esc(c)}">${esc(c)}</option>`
+    ).join('');
+  }
+}
+
+// Pane 3B: Braid Size × Length Price Matrix Editor
+renderMatrixEditor();
 }
 
 function renderMatrixEditor() {
@@ -1483,8 +1558,16 @@ function openWalkInModal() {
       (st) => `<option value="${esc(st.id)}">${esc(st.chair)} • ${esc(st.name)}</option>`
     ).join('');
   }
+  // Match the public time slots so walk-ins use the same list.
+  const tmSel = document.getElementById('walkInTimeSelect');
+  if (tmSel) {
+    tmSel.innerHTML = TIME_SLOTS.map(
+      (t) => `<option value="${esc(t)}">${esc(t)}</option>`
+    ).join('');
+  }
+  // Use the salon-timezone date, not UTC.
   const dtInp = document.getElementById('walkInDateInput');
-  if (dtInp && !dtInp.value) dtInp.value = new Date().toISOString().slice(0, 10);
+  if (dtInp && !dtInp.value) dtInp.value = getTodayIso();
   openModal('walkInModal');
 }
 
@@ -1787,23 +1870,24 @@ function bindEvents() {
     const name = document.getElementById('newStyleName')?.value.trim();
     if (!name) return;
     const pricingMode = document.getElementById('newStylePricingMode')?.value || 'matrix';
-    await store.addStyle({
-      name,
-      category: document.getElementById('newStyleCategory')?.value || 'Knotless',
-      badge: document.getElementById('newStyleBadge')?.value.trim() || '',
-      image: ui.newStyleImage,
-      pricingMode,
-      flatPrice:
-        pricingMode === 'flat'
-          ? Number(document.getElementById('newStyleFlatPrice')?.value || 250)
-          : undefined,
-      defaultSize: 'medium',
-      defaultLength: 'midback',
-      duration: document.getElementById('newStyleDuration')?.value.trim() || '4 – 5 hrs',
-      packs: document.getElementById('newStylePacks')?.value.trim() || '5–6 packs',
-      description: document.getElementById('newStyleDesc')?.value.trim() || '',
-      active: true
-    });
+    try {
+      await store.addStyle({
+        name,
+        category: document.getElementById('newStyleCategory')?.value || 'Knotless',
+        badge: document.getElementById('newStyleBadge')?.value.trim() || '',
+        image: ui.newStyleImage,
+        pricingMode,
+        flatPrice:
+          pricingMode === 'flat'
+            ? Number(document.getElementById('newStyleFlatPrice')?.value || 250)
+            : undefined,
+        defaultSize: 'medium',
+        defaultLength: 'midback',
+        duration: document.getElementById('newStyleDuration')?.value.trim() || '4 – 5 hrs',
+        packs: document.getElementById('newStylePacks')?.value.trim() || '5–6 packs',
+        description: document.getElementById('newStyleDesc')?.value.trim() || '',
+        active: true
+      });
     closeModal('addStyleModal');
     e.target.reset();
     ui.newStyleImage = '';
@@ -1812,6 +1896,9 @@ function bindEvents() {
       message: `"${name}" has been confirmed and is now live in your services catalog.`,
       confirmLabel: 'Done'
     });
+  } catch (err) {
+    showToast(err.message || 'Could not add the service.');
+  }
   });
 
   document.getElementById('editStyleForm')?.addEventListener('submit', async (e) => {
@@ -1821,21 +1908,25 @@ function bindEvents() {
     if (!id) return;
     const pricingMode = document.getElementById('editStylePricingMode')?.value || 'matrix';
     const num = Number(document.getElementById('editStyleFlatPriceInput')?.value || 0);
-    await store.updateStyle(id, {
-      name: document.getElementById('editStyleNameInput')?.value.trim(),
-      category: document.getElementById('editStyleCategorySelect')?.value,
-      badge: document.getElementById('editStyleBadgeInput')?.value.trim(),
-      image: ui.editStyleImage || undefined,
-      pricingMode,
-      flatPrice: pricingMode === 'flat' ? Math.max(50, num || 250) : undefined,
-      priceOffset: pricingMode === 'matrix' ? num : 0,
-      duration: document.getElementById('editStyleDurationInput')?.value.trim(),
-      packs: document.getElementById('editStylePacksInput')?.value.trim(),
-      description: document.getElementById('editStyleDescInput')?.value.trim(),
-      active: Boolean(document.getElementById('editStyleActiveCheck')?.checked)
-    });
-    closeModal('editStyleModal');
-    showToast('Service updated');
+    try {
+      await store.updateStyle(id, {
+        name: document.getElementById('editStyleNameInput')?.value.trim(),
+        category: document.getElementById('editStyleCategorySelect')?.value,
+        badge: document.getElementById('editStyleBadgeInput')?.value.trim(),
+        image: ui.editStyleImage || undefined,
+        pricingMode,
+        flatPrice: pricingMode === 'flat' ? Math.max(50, num || 250) : undefined,
+        priceOffset: pricingMode === 'matrix' ? num : 0,
+        duration: document.getElementById('editStyleDurationInput')?.value.trim(),
+        packs: document.getElementById('editStylePacksInput')?.value.trim(),
+        description: document.getElementById('editStyleDescInput')?.value.trim(),
+        active: Boolean(document.getElementById('editStyleActiveCheck')?.checked)
+      });
+      closeModal('editStyleModal');
+      showToast('Service updated');
+    } catch (err) {
+      showToast(err.message || 'Could not update the service.');
+    }
   });
 
   // Walk-in Booking Modal
@@ -1922,7 +2013,13 @@ function bindEvents() {
   document.getElementById('addPromoForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!requireAdminAuth()) return;
-    const created = await store.createPromotion(getDraftPromo());
+    let created;
+    try {
+      created = await store.createPromotion(getDraftPromo());
+    } catch (err) {
+      showToast(err.message || 'Could not create the promo.');
+      return;
+    }
     closeModal('addPromoModal');
     showToast(`Promo ${created.code} created`);
     await openFlyerModal(created);
@@ -1992,6 +2089,15 @@ function initViewportEngine() {
 
 async function runAnimatedSplashScreen() {
   const splash = document.getElementById('splashLoader');
+
+  // Skip the splash on repeat visits served from the service-worker cache
+  // (navigator.serviceWorker.controller is set). It only plays on the first,
+  // uncached load.
+  if (navigator.serviceWorker?.controller) {
+    splash?.remove();
+    document.body.classList.remove('splash-locked');
+    return;
+  }
   if (!splash) {
     document.body.classList.remove('splash-locked');
     return;
@@ -2042,15 +2148,15 @@ async function runAnimatedSplashScreen() {
     if (dismissed) return;
     const elapsed = now - start;
     const progress = Math.min(1, elapsed / duration);
-    // Gentle ease so the bar advances smoothly over the full 10 seconds
+    // Gentle ease so the bar advances smoothly
     const eased = 1 - Math.pow(1 - progress, 3);
     const pct = Math.round(eased * 100);
 
     if (fillEl) fillEl.style.width = `${pct}%`;
     if (pctEl) pctEl.textContent = `${pct}%`;
     if (statusEl) {
-      if (pct < 30) statusEl.textContent = 'Preparing salon services...';
-      else if (pct < 70) statusEl.textContent = 'Syncing live chair availability...';
+      if (pct < 30) statusEl.textContent = 'Preparing the salon...';
+      else if (pct < 70) statusEl.textContent = 'Loading your style guide...';
       else statusEl.textContent = 'Welcome to Nicole Beauty Parlour';
     }
 
@@ -2085,6 +2191,7 @@ function init() {
   initViewportEngine();
   runAnimatedSplashScreen();
   bindEvents();
+  fillCategorySelects();
   store.subscribe(() => renderAll());
   renderAll();
   store.syncFromServer();
