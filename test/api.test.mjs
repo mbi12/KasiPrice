@@ -485,6 +485,97 @@ test('credentials: a new password must be at least 10 characters', async () => {
   });
 });
 
+// ---------- client accounts & login ----------
+test('client: set password on first booking, log in with phone+password, fetch bookings', async () => {
+  await withApp(async (base) => {
+    // 1. First booking with a password creates the client account.
+    const book = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Client One',
+        clientPhone: '+267 72 333 444',
+        clientPassword: 'ClientPass123',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-3',
+        stylistName: 'Braider 3',
+        date: '2026-12-21',
+        time: '09:00'
+      }
+    });
+    assert.equal(book.status, 201);
+    const { booking } = await book.json();
+    assert.equal(booking.status, 'Confirmed');
+
+    // 2. Login with phone + password succeeds.
+    const login = await jfetch(base, 'POST', '/api/client/login', {
+      body: { phone: '72333444', password: 'ClientPass123' }
+    });
+    assert.equal(login.status, 200);
+    const { token, client } = await login.json();
+    assert.equal(client.phone, '72333444');
+
+    // 3. Wrong password is rejected.
+    const bad = await jfetch(base, 'POST', '/api/client/login', {
+      body: { phone: '72333444', password: 'wrongpass' }
+    });
+    assert.equal(bad.status, 401);
+
+    // 4. Client token fetches their own bookings.
+    const mine = await jfetch(base, 'GET', '/api/client/bookings', { token });
+    assert.equal(mine.status, 200);
+    const { bookings } = await mine.json();
+    assert.ok(bookings.some((b) => b.id === booking.id));
+
+    // 5. Client token cannot access admin routes.
+    const adminBookings = await jfetch(base, 'GET', '/api/admin/bookings', { token });
+    assert.equal(adminBookings.status, 401);
+
+    // 6. A later booking with the wrong password is rejected (403).
+    const wrongPw = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Client One',
+        clientPhone: '+267 72 333 444',
+        clientPassword: 'nope',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-3',
+        stylistName: 'Braider 3',
+        date: '2026-12-22',
+        time: '10:30'
+      }
+    });
+    assert.equal(wrongPw.status, 403);
+
+    // 7. A later booking with the correct password succeeds.
+    const okPw = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Client One',
+        clientPhone: '+267 72 333 444',
+        clientPassword: 'ClientPass123',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-3',
+        stylistName: 'Braider 3',
+        date: '2026-12-22',
+        time: '10:30'
+      }
+    });
+    assert.equal(okPw.status, 201);
+  });
+});
+
+test('client: login fails closed for a phone with no account', async () => {
+  await withApp(async (base) => {
+    const res = await jfetch(base, 'POST', '/api/client/login', {
+      body: { phone: '729998888', password: 'Whatever123' }
+    });
+    assert.equal(res.status, 401);
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {
