@@ -17,7 +17,9 @@ import {
   hashPassword,
   verifyPassword,
   signAdminToken,
+  signClientToken,
   verifyAdminToken,
+  verifyClientToken,
   bearerToken,
   isRateLimited,
   recordLoginFailure,
@@ -405,17 +407,35 @@ export async function createApp() {
   });
 
   // ---- auth helper ----
+  // Only owner (admin) tokens are accepted here. Client tokens carry role
+  // "client" and must be rejected on every admin route.
   function authed(req) {
     if (!TOKEN_SECRET) return null;
     const token = bearerToken(req);
     if (!token) return null;
-    return verifyAdminToken(token, TOKEN_SECRET);
+    const payload = verifyAdminToken(token, TOKEN_SECRET);
+    if (!payload || payload.role !== 'owner') return null;
+    return payload;
   }
 
   function requireAuth(req, res) {
     const payload = authed(req);
     if (!payload) {
       res.status(401).json({ error: 'Authentication required.' });
+      return null;
+    }
+    return payload;
+  }
+
+  function requireClientAuth(req, res) {
+    const token = bearerToken(req);
+    if (!token || !TOKEN_SECRET) {
+      res.status(401).json({ error: 'Please sign in to continue.' });
+      return null;
+    }
+    const payload = verifyClientToken(token, TOKEN_SECRET);
+    if (!payload) {
+      res.status(401).json({ error: 'Please sign in to continue.' });
       return null;
     }
     return payload;
@@ -460,6 +480,44 @@ export async function createApp() {
       expiresIn: 12 * 60 * 60 * 1000,
       admin: { name: admin.name || 'Nicole', phone: clean, displayPhone: `+267 ${clean}` }
     });
+  });
+
+  // ---- Client login (phone + password) ----
+  app.post('/api/client/login', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    if (!TOKEN_SECRET) {
+      return res.status(503).json({ error: 'Client login is not configured on this deployment.' });
+    }
+    const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.ip || '';
+    if (isRateLimited(ip)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
+    const { phone, password } = req.body || {};
+    const clean = normalizePhone(phone || '');
+    if (!clean || !password) {
+      return res.status(400).json({ error: 'Please enter your phone number and password.' });
+    }
+    const client = await storage.getClient(clean);
+    // A client account is created on the first booking; until then there is no
+    // password to verify against, so login fails closed.
+    if (!client || !verifyPassword(String(password), client.passwordHash)) {
+      recordLoginFailure(ip);
+      return res.status(401).json({ error: 'Incorrect phone number or password.' });
+    }
+    clearLoginFailures(ip);
+    const token = signClientToken(clean, TOKEN_SECRET);
+    res.json({
+      token,
+      expiresIn: 12 * 60 * 60 * 1000,
+      client: { phone: clean, name: client.name || '', displayPhone: `+267 ${clean}` }
+    });
+  });
+
+  // Client session check (for restoring a signed-in state on load).
+  app.get('/api/client/session', (req, res) => {
+    const payload = requireClientAuth(req, res);
+    if (!payload) return;
+    res.json({ authenticated: true, phone: payload.phone });
   });
 
   app.get('/api/admin/session', (req, res) => {
@@ -686,7 +744,7 @@ export async function createApp() {
   // The client cannot set the id, status, total, or force a price.
   app.post('/api/bookings', async (req, res) => {
     if (failIfNoStorage(res)) return;
-    const { clientName, clientPhone, styleId, size, length, hairColor, stylistId, stylistName, date, time, addOns, promoCode, paymentMethod, notes, status, total, subtotal, discount } =
+    const { clientName, clientPhone, clientPassword, styleId, size, length, hairColor, stylistId, stylistName, date, time, addOns, promoCode, paymentMethod, notes, status, total, subtotal, discount } =
       req.body || {};
 
     // Only a valid admin token may supply a custom status or price. Client
@@ -697,6 +755,23 @@ export async function createApp() {
     const cleanPhone = normalizePhone(clientPhone || '');
     if (!cleanName || !cleanPhone) {
       return res.status(400).json({ error: 'Full name and phone number are required.' });
+    }
+
+    // Set/verify a client password on booking. The first booking that includes a
+    // password creates the client account ("set password on first booking");
+    // a later booking that includes a password must match the stored one.
+    if (clientPassword) {
+      const existing = await storage.getClient(cleanPhone);
+      if (existing) {
+        if (!verifyPassword(String(clientPassword), existing.passwordHash)) {
+          return res.status(403).json({ error: 'The password for this phone number is incorrect.' });
+        }
+      } else {
+        await storage.setClient(cleanPhone, {
+          name: cleanName,
+          passwordHash: hashPassword(String(clientPassword))
+        });
+      }
     }
     if (!styleId || !date || !time) {
       return res.status(400).json({ error: 'Style, date and time are required.' });
@@ -785,6 +860,18 @@ export async function createApp() {
     const bookings = await storage.listBookings();
     const matches = bookings
       .filter((b) => normalizePhone(b.clientPhone) === cleanPhone)
+      .map(publicBooking);
+    res.json({ bookings: matches });
+  });
+
+  // Client's own bookings, keyed to the signed-in phone (token-gated).
+  app.get('/api/client/bookings', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    const payload = requireClientAuth(req, res);
+    if (!payload) return;
+    const bookings = await storage.listBookings();
+    const matches = bookings
+      .filter((b) => normalizePhone(b.clientPhone) === payload.phone)
       .map(publicBooking);
     res.json({ bookings: matches });
   });
