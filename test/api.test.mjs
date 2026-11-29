@@ -611,6 +611,67 @@ test('client: registration creates an account (and cannot be duplicated)', async
   });
 });
 
+test('client: signed-in booking uses the account name/phone and needs no password', async () => {
+  await withApp(async (base) => {
+    // Register + log in to get a client token.
+    const reg = await jfetch(base, 'POST', '/api/client/register', {
+      body: { name: 'Signed-In Client', phone: '+267 72 444 555', password: 'Secret123' }
+    });
+    assert.equal(reg.status, 201);
+    const { token } = await reg.json();
+
+    // Book while signed in. The form would send empty/wrong details and no
+    // password — the account must supply the real name + phone and skip the
+    // password check entirely.
+    const book = await jfetch(base, 'POST', '/api/bookings', {
+      token,
+      body: {
+        clientName: 'IGNORED',
+        clientPhone: '720000000',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-3',
+        stylistName: 'Braider 3',
+        date: '2026-12-23',
+        time: '09:00'
+      }
+    });
+    assert.equal(book.status, 201);
+    const { booking } = await book.json();
+    assert.equal(booking.clientName, 'Signed-In Client');
+    assert.equal(booking.clientPhone, '72444555');
+
+    // Even a wrong password is ignored when the client is already signed in.
+    const withWrongPw = await jfetch(base, 'POST', '/api/bookings', {
+      token,
+      body: {
+        clientName: 'IGNORED',
+        clientPhone: '720000000',
+        clientPassword: 'totally-wrong',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-3',
+        stylistName: 'Braider 3',
+        date: '2026-12-24',
+        time: '10:30'
+      }
+    });
+    assert.equal(withWrongPw.status, 201);
+    const { booking: b2 } = await withWrongPw.json();
+    assert.equal(b2.clientName, 'Signed-In Client');
+    assert.equal(b2.clientPhone, '72444555');
+
+    // Both bookings are visible to the signed-in client.
+    const mine = await jfetch(base, 'GET', '/api/client/bookings', { token });
+    assert.equal(mine.status, 200);
+    const { bookings } = await mine.json();
+    assert.ok(bookings.some((b) => b.id === booking.id));
+    assert.ok(bookings.some((b) => b.id === b2.id));
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {
