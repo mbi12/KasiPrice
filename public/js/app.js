@@ -875,9 +875,30 @@ async function renderBookingView() {
 async function renderClientBookingsLookup() {
   const listEl = document.getElementById('clientBookingsList');
   const lookupInp = document.getElementById('lookupPhoneInput');
+  const sessionBar = document.getElementById('clientSessionBar');
+  const loginForm = document.getElementById('clientLoginForm');
+  const lookupBlock = document.getElementById('clientLookupBlock');
+  const sessionName = document.getElementById('clientSessionName');
   if (!listEl) return;
 
-  if (!ui.lookupPhone) {
+  const signedIn = store.isClient();
+  const clientPhone = store.clientSession?.client?.phone || '';
+
+  // Toggle the session UI: signed-in bar vs login form / phone lookup.
+  if (sessionBar) sessionBar.classList.toggle('hidden', !signedIn);
+  if (loginForm) loginForm.classList.toggle('hidden', signedIn);
+  if (lookupBlock) lookupBlock.classList.toggle('hidden', signedIn);
+  if (sessionName) {
+    const c = store.clientSession?.client;
+    sessionName.textContent = c
+      ? `${c.name || ''} • +267 ${c.phone}`.trim()
+      : `+267 ${clientPhone}`;
+  }
+
+  if (signedIn && clientPhone) {
+    ui.lookupPhone = clientPhone;
+    if (lookupInp) lookupInp.value = clientPhone;
+  } else if (!ui.lookupPhone) {
     const saved = store.getSavedClientPhone();
     if (saved) {
       ui.lookupPhone = saved;
@@ -891,7 +912,9 @@ async function renderClientBookingsLookup() {
     return;
   }
 
-  const matches = await store.fetchClientBookings(cleanLookup);
+  // Signed-in clients load via the token-gated route; others look up by phone.
+  const matches =
+    signedIn && clientPhone ? await store.fetchMyBookings() : await store.fetchClientBookings(cleanLookup);
   if (!matches.length) {
     listEl.innerHTML = `<p class="muted-text">No bookings found for "${esc(ui.lookupPhone)}".</p>`;
     return;
@@ -1728,6 +1751,7 @@ function bindEvents() {
       const created = await store.createBooking({
         clientName,
         clientPhone,
+        clientPassword: document.getElementById('clientPasswordInput')?.value || '',
         styleId: style.id,
         size: ui.bookSize,
         length: ui.bookLength,
@@ -1746,6 +1770,9 @@ function bindEvents() {
       ui.lookupPhone = clientPhone;
       const lk = document.getElementById('lookupPhoneInput');
       if (lk) lk.value = clientPhone;
+      // Clear the one-time password field after a successful booking.
+      const pw = document.getElementById('clientPasswordInput');
+      if (pw) pw.value = '';
       await renderBookingView();
       openReceiptModal(created);
     } catch (err) {
@@ -1758,6 +1785,60 @@ function bindEvents() {
     ui.lookupPhone = document.getElementById('lookupPhoneInput')?.value.trim() || '';
     if (ui.lookupPhone) store.saveClientPhone(ui.lookupPhone);
     await renderClientBookingsLookup();
+  });
+
+  // ---- Client login (phone + password only) ----
+  document.getElementById('clientLoginToggleBtn')?.addEventListener('click', () => {
+    const form = document.getElementById('clientLoginForm');
+    const block = document.getElementById('clientLookupBlock');
+    if (form) form.classList.remove('hidden');
+    if (block) block.classList.add('hidden');
+    document.getElementById('clientLoginPhone')?.focus();
+  });
+
+  document.getElementById('toggleClientPassBtn')?.addEventListener('click', (e) => {
+    const inp = document.getElementById('clientPasswordInput');
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    e.currentTarget.textContent = show ? 'Hide' : 'Show';
+  });
+
+  document.getElementById('toggleClientLoginPassBtn')?.addEventListener('click', (e) => {
+    const inp = document.getElementById('clientLoginPassword');
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    e.currentTarget.textContent = show ? 'Hide' : 'Show';
+  });
+
+  document.getElementById('clientLoginForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const phone = document.getElementById('clientLoginPhone')?.value.trim() || '';
+    const password = document.getElementById('clientLoginPassword')?.value || '';
+    const errEl = document.getElementById('clientLoginError');
+    const btn = document.getElementById('clientLoginSubmitBtn');
+    if (errEl) errEl.classList.add('hidden');
+    if (btn) btn.disabled = true;
+    const res = await store.loginClient({ phone, password });
+    if (btn) btn.disabled = false;
+    if (!res.ok) {
+      if (errEl) {
+        errEl.textContent = res.error || 'Incorrect phone number or password.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    ui.lookupPhone = res.client?.phone || phone;
+    store.saveClientPhone(ui.lookupPhone);
+    showToast(`Welcome back, ${res.client?.name || 'client'}`);
+    await renderBookingView();
+  });
+
+  document.getElementById('clientLogoutBtn')?.addEventListener('click', () => {
+    store.logoutClient();
+    showToast('Signed out');
+    renderBookingView();
   });
 
   // ================= ADMIN LOGIN & MANAGEMENT EVENTS =================

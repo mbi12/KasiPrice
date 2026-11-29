@@ -428,6 +428,31 @@
                 </div>
 
                 <div class="field mt-12">
+                  <label for="clientPasswordInput">Password (optional)</label>
+                  <div class="pass-input-wrap">
+                    <input
+                      type="password"
+                      id="clientPasswordInput"
+                      class="input-text"
+                      autocomplete="new-password"
+                      placeholder="Set a password once to sign in and view your appointments"
+                    />
+                    <button
+                      type="button"
+                      id="toggleClientPassBtn"
+                      class="eye-toggle"
+                      aria-label="Show or hide password"
+                    >
+                      Show
+                    </button>
+                  </div>
+                  <p class="muted-inline">
+                    Leave blank if you already have an account. Set it on your first
+                    booking to create your account, then sign in with phone + password.
+                  </p>
+                </div>
+
+                <div class="field mt-12">
                   <label for="paymentMethodSelect">How would you like to pay?</label>
                   <select id="paymentMethodSelect" class="input-select">
                     <option value="Orange Money">Orange Money</option>
@@ -456,22 +481,81 @@
               </div>
             </form>
 
-            <!-- Right: Client "My Bookings" Lookup by Phone Number -->
+            <!-- Right: Client "My Bookings" — sign in with phone + password, or look up by phone -->
             <aside class="side-stack">
               <div class="card">
-                <h3>Check My Appointments</h3>
-                <p class="muted-text mb-12">
-                  Enter the phone number used when booking to view your receipt, message the salon, or cancel.
-                </p>
-                <div class="promo-row">
-                  <input
-                    type="tel"
-                    id="lookupPhoneInput"
-                    class="input-text"
-                    placeholder="Enter your phone number"
-                  />
-                  <button type="button" class="btn btn-secondary" id="lookupPhoneBtn">Find</button>
+                <h3>My Appointments</h3>
+
+                <!-- Signed-in client bar -->
+                <div id="clientSessionBar" class="hidden">
+                  <div class="admin-status-line">
+                    <span class="status-pill status-completed">Signed In</span>
+                    <span id="clientSessionName" class="muted-text"></span>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm full-width mt-12" id="clientLogoutBtn">
+                    Sign Out
+                  </button>
                 </div>
+
+                <!-- Client login (phone + password only) -->
+                <form id="clientLoginForm" class="login-form hidden">
+                  <div class="field">
+                    <label for="clientLoginPhone">Phone Number</label>
+                    <input
+                      type="tel"
+                      id="clientLoginPhone"
+                      class="input-text"
+                      required
+                      placeholder="Your phone number"
+                    />
+                  </div>
+                  <div class="field">
+                    <label for="clientLoginPassword">Password</label>
+                    <div class="pass-input-wrap">
+                      <input
+                        type="password"
+                        id="clientLoginPassword"
+                        class="input-text"
+                        autocomplete="current-password"
+                        required
+                        placeholder="Your password"
+                      />
+                      <button
+                        type="button"
+                        id="toggleClientLoginPassBtn"
+                        class="eye-toggle"
+                        aria-label="Show or hide password"
+                      >
+                        Show
+                      </button>
+                    </div>
+                  </div>
+                  <div id="clientLoginError" class="alert-error hidden" role="alert"></div>
+                  <button type="submit" id="clientLoginSubmitBtn" class="btn btn-primary btn-lg full-width">
+                    Sign In
+                  </button>
+                </form>
+
+                <!-- Not signed in: toggle + phone lookup -->
+                <div id="clientLookupBlock">
+                  <p class="muted-text mb-12">
+                    Sign in with your phone number and password, or enter your phone
+                    number to look up your appointments.
+                  </p>
+                  <button type="button" class="btn btn-secondary btn-sm full-width mb-12" id="clientLoginToggleBtn">
+                    Sign In
+                  </button>
+                  <div class="promo-row">
+                    <input
+                      type="tel"
+                      id="lookupPhoneInput"
+                      class="input-text"
+                      placeholder="Enter your phone number"
+                    />
+                    <button type="button" class="btn btn-secondary" id="lookupPhoneBtn">Find</button>
+                  </div>
+                </div>
+
                 <div id="clientBookingsList" class="bookings-mini-stack mt-14"></div>
               </div>
             </aside>
@@ -889,14 +973,6 @@
             <span id="navUnreadBadge" class="badge-dot hidden">0</span>
           </div>
           <span>Contact</span>
-        </button>
-
-        <button type="button" class="bottom-tab" data-tab="studio">
-          <div class="rel-icon">
-            <svg viewBox="0 0 22 22" fill="none"><rect x="4.8" y="9.8" width="12.4" height="9" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 9.8V7a3.5 3.5 0 0 1 7 0v2.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span id="adminDockBadge" class="admin-dot"></span>
-          </div>
-          <span>Admin</span>
         </button>
       </nav>
     </div>
