@@ -441,6 +441,18 @@ export async function createApp() {
     return payload;
   }
 
+  // Like requireClientAuth, but never fails the request: returns the client
+  // token payload when a valid client token is present, otherwise null. Used
+  // by the booking route so a signed-in client's account can supply her details.
+  function optionalClientAuth(req) {
+    if (!TOKEN_SECRET) return null;
+    const token = bearerToken(req);
+    if (!token) return null;
+    const payload = verifyClientToken(token, TOKEN_SECRET);
+    if (!payload || payload.role !== 'client') return null;
+    return payload;
+  }
+
   function failIfNoStorage(res) {
     if (!storage) {
       res.status(503).json({ error: 'Storage is not available. Configure a storage driver.' });
@@ -778,17 +790,30 @@ export async function createApp() {
     // Only a valid admin token may supply a custom status or price. Client
     // bookings always get a server-computed price and a "Confirmed" status.
     const isAdmin = Boolean(authed(req));
+    const clientAuth = optionalClientAuth(req);
 
-    const cleanName = String(clientName || '').trim();
-    const cleanPhone = normalizePhone(clientPhone || '');
+    let cleanName = String(clientName || '').trim();
+    let cleanPhone = normalizePhone(clientPhone || '');
+    // When the client is signed in to her account, the account is the source of
+    // truth for her name and phone: use the stored values so the booking (and the
+    // admin view) always show her real identity, and she never re-types them.
+    if (clientAuth) {
+      const account = await storage.getClient(clientAuth.phone);
+      if (account) {
+        if (account.name) cleanName = String(account.name).trim() || cleanName;
+        cleanPhone = normalizePhone(account.phone) || cleanPhone;
+      }
+    }
     if (!cleanName || !cleanPhone) {
       return res.status(400).json({ error: 'Full name and phone number are required.' });
     }
 
-    // Set/verify a client password on booking. The first booking that includes a
-    // password creates the client account ("set password on first booking");
-    // a later booking that includes a password must match the stored one.
-    if (clientPassword) {
+    // Set/verify a client password on booking — but only for an unauthenticated
+    // (signed-out) client. The first booking that includes a password creates the
+    // client account ("set password on first booking"); a later booking that
+    // includes a password must match the stored one. A signed-in client already
+    // proved her identity with her token, so no password is required.
+    if (clientPassword && !clientAuth) {
       const existing = await storage.getClient(cleanPhone);
       if (existing) {
         if (!verifyPassword(String(clientPassword), existing.passwordHash)) {
