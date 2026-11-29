@@ -2364,11 +2364,11 @@ button {
   -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--border);
   padding: 5px 6px calc(5px + env(safe-area-inset-bottom));
-  grid-template-columns: repeat(5, 1fr);
 }
 
 .bottom-tab {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -2614,7 +2614,9 @@ button {
     display: none;
   }
   .bottom-nav {
-    display: grid;
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
   }
   .prices-layout,
   .booking-grid,
