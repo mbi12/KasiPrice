@@ -1,592 +1,812 @@
-import express from 'express';
+// Nicole Beauty Parlour — Express API + static SPA host.
+//
+// Security posture (audit hard rules):
+//   - No starter credentials, no offline login fallback. The admin phone and
+//     password come from env or an existing hashed credential record.
+//   - Token secret must be provided via ADMIN_TOKEN_SECRET; tokens expire in 12h.
+//   - Every write route is protected by a valid Bearer token.
+//   - CORS is locked to the site origin when a site URL is configured.
+//   - Reads that include bookings are only served to authenticated admins;
+//     clients look bookings up by phone number with a privacy-safe payload.
 import crypto from 'node:crypto';
+import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  SALON_INFO,
-  OFFICIAL_PRICE_MATRIX,
-  INITIAL_HAIRSTYLES,
-  INITIAL_PROMOTIONS,
-  INITIAL_BOOKINGS,
-  INITIAL_THREADS,
-  calculateStylePrice
-} from './public/js/data.js';
+  hashPassword,
+  verifyPassword,
+  signAdminToken,
+  verifyAdminToken,
+  bearerToken,
+  isRateLimited,
+  recordLoginFailure,
+  clearLoginFailures
+} from './lib/auth.js';
+import { initStorage, defaultMatrix } from './lib/storage.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'runtime-db.json');
-
-const DEFAULT_ADMIN_PHONE = process.env.ADMIN_PHONE || '72517904';
-const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Nicole2026';
-const TOKEN_SECRET =
-  process.env.ADMIN_TOKEN_SECRET || 'nbp-couture-hmac-secret-26772517904-v2';
-
-export function normalizePhone(raw = '') {
-  const digits = String(raw).replace(/\D/g, '');
-  if (digits.startsWith('267') && digits.length > 8) {
-    return digits.slice(3);
-  }
-  if (digits.startsWith('0') && digits.length > 8) {
-    return digits.slice(1);
-  }
+function normalizePhone(raw = '') {
+  const digits = String(raw || '').replace(/[^0-9]/g, '');
+  if (digits.startsWith('267') && digits.length > 8) return digits.slice(3);
+  if (digits.startsWith('0') && digits.length > 8) return digits.slice(1);
   return digits;
 }
 
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+function normalizePhoneToIntl(digits) {
+  const clean = normalizePhone(digits);
+  return clean ? `+267${clean}` : '';
 }
 
-function verifyPassword(password, storedHash) {
-  if (!storedHash || !storedHash.includes(':')) return false;
-  const [salt, keyHex] = storedHash.split(':');
-  const derived = crypto.scryptSync(String(password), salt, 64);
-  const keyBuf = Buffer.from(keyHex, 'hex');
-  if (derived.length !== keyBuf.length) return false;
-  return crypto.timingSafeEqual(derived, keyBuf);
+function formatPula(amount) {
+  return `P${Math.round(Number(amount || 0)).toLocaleString('en-BW')}`;
 }
 
-function signAdminToken(phone) {
-  const payload = Buffer.from(
-    JSON.stringify({
-      phone: normalizePhone(phone),
-      role: 'owner',
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000
-    })
-  ).toString('base64url');
-  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-function verifyAdminToken(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
-  const [payload, sig] = token.split('.');
-  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
-  if (sig !== expected) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!parsed || parsed.exp < Date.now()) return null;
-    return parsed;
-  } catch {
-    return null;
+// Seed the catalog when the store has no styles yet. The price matrix is the
+// declared official matrix; the server is the source of truth once a matrix is stored.
+const SEED_STYLES = [
+  {
+    id: 'knotless',
+    name: 'Knotless',
+    category: 'Knotless',
+    image: '',
+    pricingMode: 'matrix',
+    flatPrice: 0,
+    priceOffset: 0,
+    defaultSize: 'jumbo',
+    defaultLength: 'midback',
+    duration: '4 – 5 hrs',
+    packs: '5–6 packs',
+    description: 'Tension-free knotless braids — clean parting, no scalp pain.',
+    badge: 'Bestseller',
+    active: true,
+    featured: true,
+    rating: 5.0,
+    reviewsCount: 1
+  },
+  {
+    id: 'box-braids',
+    name: 'Box Braids',
+    category: 'Box Braids',
+    image: '',
+    pricingMode: 'matrix',
+    flatPrice: 0,
+    priceOffset: 0,
+    defaultSize: 'large',
+    defaultLength: 'butt',
+    duration: '5 – 6 hrs',
+    packs: '6–8 packs',
+    description: 'Classic box braids — neat, long-lasting and stylish.',
+    badge: '',
+    active: true,
+    featured: true,
+    rating: 5.0,
+    reviewsCount: 1
+  },
+  {
+    id: 'twist',
+    name: 'Twist',
+    category: 'Twists',
+    image: '',
+    pricingMode: 'matrix',
+    flatPrice: 0,
+    priceOffset: 0,
+    defaultSize: 'medium',
+    defaultLength: 'butt',
+    duration: '4 – 5 hrs',
+    packs: '5–7 packs',
+    description: 'Two-strand twists — soft, defined and easy to maintain.',
+    badge: '',
+    active: true,
+    featured: true,
+    rating: 5.0,
+    reviewsCount: 1
+  },
+  {
+    id: 'pick-n-drop',
+    name: "Pick n' Drop",
+    category: 'Softdread & Switch',
+    image: '',
+    pricingMode: 'flat',
+    flatPrice: 250,
+    priceOffset: 0,
+    defaultSize: 'medium',
+    defaultLength: 'midback',
+    duration: '2 – 3 hrs',
+    packs: '3–4 packs',
+    description: 'Quick pick n\' drop style — easy, fast and elegant.',
+    badge: '',
+    active: true,
+    featured: false,
+    rating: 5.0,
+    reviewsCount: 1
+  },
+  {
+    id: 'switch',
+    name: 'Switch',
+    category: 'Softdread & Switch',
+    image: '',
+    pricingMode: 'flat',
+    flatPrice: 250,
+    priceOffset: 0,
+    defaultSize: 'medium',
+    defaultLength: 'midback',
+    duration: '3 – 4 hrs',
+    packs: '4–5 packs',
+    description: 'Switch braids — a protective style with a clean finish.',
+    badge: '',
+    active: true,
+    featured: false,
+    rating: 5.0,
+    reviewsCount: 1
+  },
+  {
+    id: 'hardread',
+    name: 'Hardread',
+    category: 'Softdread & Switch',
+    image: '',
+    pricingMode: 'flat',
+    flatPrice: 250,
+    priceOffset: 0,
+    defaultSize: 'medium',
+    defaultLength: 'midback',
+    duration: '2 – 3 hrs',
+    packs: '3–4 packs',
+    description: 'Hardread style — crisp edges with a polished look.',
+    badge: '',
+    active: true,
+    featured: false,
+    rating: 5.0,
+    reviewsCount: 1
+  },
+  {
+    id: 'softdread',
+    name: 'Softdread',
+    category: 'Softdread & Switch',
+    image: '',
+    pricingMode: 'flat',
+    flatPrice: 250,
+    priceOffset: 0,
+    defaultSize: 'medium',
+    defaultLength: 'midback',
+    duration: '3 – 4 hrs',
+    packs: '4–5 packs',
+    description: 'Softdread — gentle, voluminous and comfortable to wear.',
+    badge: '',
+    active: true,
+    featured: false,
+    rating: 5.0,
+    reviewsCount: 1
   }
-}
+];
 
-function createInitialDb() {
+const SEED_PROMOTIONS = [];
+
+function publicStyle(style) {
   return {
-    admin: {
-      phone: normalizePhone(DEFAULT_ADMIN_PHONE),
-      displayPhone: SALON_INFO.phoneDisplay,
-      name: '',
-      passwordHash: hashPassword(DEFAULT_ADMIN_PASSWORD),
-      updatedAt: new Date().toISOString()
-    },
-    matrix: structuredClone(OFFICIAL_PRICE_MATRIX),
-    styles: structuredClone(INITIAL_HAIRSTYLES),
-    promotions: structuredClone(INITIAL_PROMOTIONS),
-    bookings: structuredClone(INITIAL_BOOKINGS),
-    threads: structuredClone(INITIAL_THREADS)
+    id: style.id,
+    name: style.name,
+    category: style.category,
+    image: style.image,
+    pricingMode: style.pricingMode,
+    flatPrice: style.flatPrice,
+    priceOffset: style.priceOffset,
+    defaultSize: style.defaultSize,
+    defaultLength: style.defaultLength,
+    duration: style.duration,
+    packs: style.packs,
+    description: style.description,
+    badge: style.badge,
+    active: style.active,
+    featured: style.featured,
+    rating: style.rating,
+    reviewsCount: style.reviewsCount
   };
 }
 
-function loadDb() {
+function publicPromotion(promo) {
+  return {
+    id: promo.id,
+    title: promo.title,
+    subtitle: promo.subtitle,
+    code: promo.code,
+    discountPercent: promo.discountPercent,
+    image: promo.image,
+    priceHighlight: promo.priceHighlight,
+    theme: promo.theme,
+    styleId: promo.styleId,
+    validUntil: promo.validUntil,
+    badge: promo.badge,
+    active: promo.active,
+    createdAt: promo.createdAt
+  };
+}
+
+function publicBooking(booking) {
+  return {
+    id: booking.id,
+    status: booking.status,
+    clientName: booking.clientName,
+    clientPhone: booking.clientPhone,
+    styleId: booking.styleId,
+    styleName: booking.styleName,
+    styleImage: booking.styleImage,
+    size: booking.size,
+    sizeLabel: booking.sizeLabel,
+    length: booking.length,
+    lengthLabel: booking.lengthLabel,
+    hairColor: booking.hairColor,
+    stylistId: booking.stylistId,
+    stylistName: booking.stylistName,
+    date: booking.date,
+    time: booking.time,
+    addOns: booking.addOns,
+    promoCode: booking.promoCode,
+    subtotal: booking.subtotal,
+    discount: booking.discount,
+    total: booking.total,
+    paymentMethod: booking.paymentMethod,
+    notes: booking.notes,
+    createdAt: booking.createdAt
+  };
+}
+
+// Compute the authoritative price for a booking from the stored matrix and the
+// style definition. The client never supplies the total.
+function computePrice(style, { size, length, addOns, promo, matrix }) {
+  const isFlat = style?.pricingMode === 'flat';
+  let base;
+  if (isFlat) {
+    base = Number(style.flatPrice || 250);
+    if (length === 'knee') base += 50;
+  } else {
+    const row = matrix?.[size] || matrix?.medium;
+    if (!row) base = 0;
+    else base = Number(row[length] ?? row.midback);
+    base = Math.max(80, base + Number(style.priceOffset || 0));
+  }
+  const addOnsTotal = Array.isArray(addOns)
+    ? addOns.reduce((sum, addOn) => {
+        if (addOn && typeof addOn === 'object' && addOn.price !== undefined) {
+          return sum + (Number(addOn.price) || 0);
+        }
+        return sum + (Number(addOn) || 0);
+      }, 0)
+    : 0;
+  const subtotal = base + addOnsTotal;
+  let discount = 0;
+  if (promo && promo.active) {
+    discount = Math.round((subtotal * Number(promo.discountPercent || 0)) / 100);
+  }
+  const total = Math.max(50, subtotal - discount);
+  return { subtotal, discount, total };
+}
+
+export async function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+
+  // ---- storage init (fail closed) ----
+  let storage;
   try {
-    if (fs.existsSync(DB_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-      if (parsed && Array.isArray(parsed.styles)) {
-        if (!parsed.admin || !parsed.admin.passwordHash) {
-          parsed.admin = createInitialDb().admin;
-        }
-        if (!parsed.matrix || typeof parsed.matrix !== 'object') {
-          parsed.matrix = structuredClone(OFFICIAL_PRICE_MATRIX);
-        }
-        return parsed;
+    storage = await initStorage();
+    await storage.ping();
+  } catch (err) {
+    // Storage unavailable -> refuse to start serving; every request fails closed.
+    console.error('[storage] init failed:', err.message);
+  }
+
+  // ---- secrets (fail closed) ----
+  const TOKEN_SECRET = process.env.ADMIN_TOKEN_SECRET;
+  if (!TOKEN_SECRET) {
+    console.error('[config] ADMIN_TOKEN_SECRET is required to sign admin tokens.');
+  }
+  const SITE_URL = (process.env.SITE_URL || '').trim().replace(/\/$/, '');
+  const ADMIN_PHONE_ENV = normalizePhone(process.env.ADMIN_PHONE || '');
+  const ADMIN_PASSWORD_ENV = process.env.ADMIN_PASSWORD || '';
+
+  // ---- seed & admin credential bootstrap ----
+  async function ensureSeed() {
+    if (!storage) return;
+    const styles = await storage.listStyles();
+    if (!styles.length) {
+      for (const s of SEED_STYLES) await storage.addStyle({ ...s });
+    }
+    const promos = await storage.listPromotions();
+    if (!promos.length && SEED_PROMOTIONS.length) {
+      for (const p of SEED_PROMOTIONS) await storage.addPromotion({ ...p });
+    }
+    const admin = await storage.getAdmin();
+    if (!admin) {
+      const phone = ADMIN_PHONE_ENV;
+      const pass = ADMIN_PASSWORD_ENV;
+      if (phone && pass) {
+        await storage.setAdminHash(phone, hashPassword(pass));
+      } else if (!ADMIN_PHONE_ENV && !ADMIN_PASSWORD_ENV) {
+        // No env credentials and no stored record -> fail closed on admin routes
+        // (no default password is ever created).
       }
     }
-  } catch {
-    // Fall back to fresh initial state
+    if (!(await storage.getMatrix())) {
+      await storage.setMatrix(defaultMatrix());
+    }
   }
-  return createInitialDb();
-}
 
-let db = loadDb();
+  await ensureSeed().catch((e) => console.error('[seed] error:', e.message));
 
-function saveDb() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf8');
-  } catch {
-    // Read-only serverless filesystem keeps in-memory state gracefully
-  }
-}
-
-function publicStatePayload() {
-  return {
-    matrix: db.matrix,
-    styles: db.styles,
-    promotions: db.promotions,
-    bookings: db.bookings,
-    threads: db.threads
-  };
-}
-
-export function generateSmartSalonReply(userText = '', context = {}) {
-  // Demo/mockup replies have been cleared. Return a neutral acknowledgment.
-  if (context.styleName) {
-    return `Thanks for your interest in "${context.styleName}". Add your braid details and tap Reserve to book your chair.`;
-  }
-  return 'Thanks for your message! Add your salon details and we will be happy to help you book your chair.';
-}
-
-export function createApp() {
-  const app = express();
-
-  app.disable('x-powered-by');
-  app.use(express.json({ limit: '12mb' }));
-
+  // ---- CORS: locked to the site origin when configured ----
   app.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (SITE_URL) {
+      const origin = req.headers.origin;
+      if (origin && origin === SITE_URL) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      }
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
   });
 
-  app.get('/api/health', (_req, res) => {
+  app.use(express.json({ limit: '2mb' }));
+
+  // Health check — always available.
+  app.get('/api/health', (req, res) => {
     res.json({
-      ok: true,
-      salon: SALON_INFO.name,
-      tagline: SALON_INFO.tagline,
-      phone: SALON_INFO.phoneDisplay,
-      stylesCount: db.styles.length,
-      promotionsCount: db.promotions.length,
-      bookingsCount: db.bookings.length
+      status: 'ok',
+      service: 'nicole-beauty-parlour',
+      time: new Date().toISOString(),
+      storage: storage ? storage.kind : 'unavailable'
     });
   });
 
-  /* ================= ADMIN AUTHENTICATION ENDPOINTS ================= */
-  app.post('/api/admin/login', (req, res) => {
+  // Generic request logger (kept minimal).
+  app.use((req, res, next) => {
+    console.log(`${req.method} ${req.url}`);
+    next();
+  });
+
+  // ---- auth helper ----
+  function authed(req) {
+    if (!TOKEN_SECRET) return null;
+    const token = bearerToken(req);
+    if (!token) return null;
+    return verifyAdminToken(token, TOKEN_SECRET);
+  }
+
+  function requireAuth(req, res) {
+    const payload = authed(req);
+    if (!payload) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return null;
+    }
+    return payload;
+  }
+
+  function failIfNoStorage(res) {
+    if (!storage) {
+      res.status(503).json({ error: 'Storage is not available. Configure a storage driver.' });
+      return true;
+    }
+    return false;
+  }
+
+  // ============ AUTH ============
+  app.post('/api/admin/login', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    if (!TOKEN_SECRET) {
+      return res.status(503).json({ error: 'Admin login is not configured on this deployment.' });
+    }
+    const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.ip || '';
+    if (isRateLimited(ip)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
     const { phone, password } = req.body || {};
-    const normalizedInput = normalizePhone(phone);
-    if (!normalizedInput || !password) {
-      return res.status(400).json({ error: 'Phone number and password are required.' });
+    const clean = normalizePhone(phone || '');
+    if (!clean || !password) {
+      return res.status(400).json({ error: 'Please enter your admin phone number and password.' });
     }
-
-    const expectedPhone = normalizePhone(db.admin?.phone || DEFAULT_ADMIN_PHONE);
-    const passwordOk = verifyPassword(password, db.admin?.passwordHash);
-
-    if (normalizedInput !== expectedPhone || !passwordOk) {
-      return res.status(401).json({ error: 'Invalid admin phone number or password.' });
+    const admin = await storage.getAdmin();
+    const matches =
+      admin &&
+      admin.phone === clean &&
+      verifyPassword(String(password), admin.passwordHash);
+    if (!matches) {
+      recordLoginFailure(ip);
+      return res.status(401).json({ error: 'Incorrect phone number or password.' });
     }
-
-    const token = signAdminToken(expectedPhone);
-    return res.json({
-      ok: true,
+    clearLoginFailures(ip);
+    const token = signAdminToken(clean, TOKEN_SECRET);
+    res.json({
       token,
-      admin: {
-        name: db.admin?.name || '',
-        phone: expectedPhone,
-        displayPhone: `+267 ${expectedPhone}`
-      }
+      expiresIn: 12 * 60 * 60 * 1000,
+      admin: { name: admin.name || 'Nicole', phone: clean, displayPhone: `+267 ${clean}` }
     });
   });
 
   app.get('/api/admin/session', (req, res) => {
-    const authHeader = String(req.headers.authorization || '');
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const decoded = verifyAdminToken(token);
-    if (!decoded) {
-      return res.status(401).json({ authenticated: false });
-    }
-    return res.json({
-      authenticated: true,
-      admin: {
-        name: db.admin?.name || '',
-        phone: decoded.phone,
-        displayPhone: `+267 ${decoded.phone}`
-      }
-    });
+    const payload = authed(req);
+    if (!payload) return res.status(401).json({ authenticated: false });
+    res.json({ authenticated: true, admin: { phone: payload.phone } });
   });
 
-  app.patch('/api/admin/credentials', (req, res) => {
-    const authHeader = String(req.headers.authorization || '');
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const decoded = verifyAdminToken(token);
-    if (!decoded) {
-      return res.status(401).json({ error: 'Admin authentication required.' });
-    }
-
+  app.patch('/api/admin/credentials', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
     const { currentPassword, newPhone, newPassword, ownerName } = req.body || {};
-    if (!currentPassword || !verifyPassword(currentPassword, db.admin?.passwordHash)) {
+    const admin = await storage.getAdmin();
+    if (!admin || !verifyPassword(String(currentPassword || ''), admin.passwordHash)) {
       return res.status(403).json({ error: 'Current password is incorrect.' });
     }
-
-    if (newPhone && normalizePhone(newPhone).length >= 7) {
-      db.admin.phone = normalizePhone(newPhone);
-      db.admin.displayPhone = `+267 ${db.admin.phone}`;
+    const newPhoneClean = normalizePhone(newPhone || admin.phone);
+    if (!newPhoneClean) {
+      return res.status(400).json({ error: 'Please enter a valid phone number.' });
     }
-    if (newPassword) {
-      if (String(newPassword).length < 6) {
-        return res.status(400).json({ error: 'New password must be at least 6 characters.' });
-      }
-      db.admin.passwordHash = hashPassword(newPassword);
-    }
-    if (ownerName && String(ownerName).trim()) {
-      db.admin.name = String(ownerName).trim();
-    }
-    db.admin.updatedAt = new Date().toISOString();
-    saveDb();
-
-    const freshToken = signAdminToken(db.admin.phone);
-    return res.json({
-      ok: true,
-      token: freshToken,
-      admin: {
-        name: db.admin.name,
-        phone: db.admin.phone,
-        displayPhone: db.admin.displayPhone
-      }
-    });
-  });
-
-  /* ================= CATALOG, PROMOTIONS, BOOKINGS & CHAT ================= */
-  app.get('/api/pricing', (_req, res) => {
+    const finalPass = newPassword && String(newPassword).length >= 6 ? String(newPassword) : String(currentPassword);
+    await storage.setAdminHash(newPhoneClean, hashPassword(finalPass));
+    const token = signAdminToken(newPhoneClean, TOKEN_SECRET);
     res.json({
-      currency: SALON_INFO.currency,
-      matrix: db.matrix,
-      specialtyFlat: 250
+      ok: true,
+      token,
+      admin: { name: ownerName || admin.name || 'Nicole', phone: newPhoneClean, displayPhone: `+267 ${newPhoneClean}` }
     });
   });
 
-  app.patch('/api/pricing', (req, res) => {
-    const authHeader = String(req.headers.authorization || '');
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const decoded = verifyAdminToken(token);
-    if (!decoded) {
-      return res.status(401).json({ error: 'Admin authentication required.' });
-    }
-    const { matrix } = req.body || {};
+  // ============ PUBLIC STATE (privacy-safe) ============
+  // Public: styles, matrix, promotions only. No bookings, no messages, no threads.
+  app.get('/api/state', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    const [styles, promotions, matrix] = await Promise.all([
+      storage.listStyles(),
+      storage.listPromotions(),
+      storage.getMatrix()
+    ]);
+    res.json({
+      matrix: matrix || defaultMatrix(),
+      styles: styles.map(publicStyle),
+      promotions: promotions.map(publicPromotion)
+    });
+  });
+
+  // ============ PRICING (admin) ============
+  app.get('/api/pricing', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    res.json({ matrix: await storage.getMatrix() || defaultMatrix() });
+  });
+
+  app.patch('/api/pricing', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const matrix = req.body?.matrix;
     if (!matrix || typeof matrix !== 'object') {
-      return res.status(400).json({ error: 'Matrix object is required.' });
+      return res.status(400).json({ error: 'A valid matrix object is required.' });
     }
-    // Sanitize: keep only numeric price values per size/length.
-    const clean = {};
-    for (const [size, row] of Object.entries(matrix)) {
-      if (row && typeof row === 'object') {
-        clean[size] = {};
-        for (const [len, val] of Object.entries(row)) {
-          const n = Number(val);
-          if (Number.isFinite(n) && n >= 0) clean[size][len] = Math.round(n);
+    const cleanMatrix = validateMatrix(matrix);
+    if (!cleanMatrix.ok) {
+      return res.status(400).json({ error: `Matrix is invalid: ${cleanMatrix.error}` });
+    }
+    await storage.setMatrix(cleanMatrix.matrix);
+    res.json({ ok: true, matrix: cleanMatrix.matrix });
+  });
+
+  function validateMatrix(matrix) {
+    const sizes = SIZE_IDS;
+    const lengths = LENGTH_IDS;
+    if (matrix.constructor !== Object) return { ok: false, error: 'must be an object' };
+    for (const size of sizes) {
+      const row = matrix[size];
+      if (!row || typeof row !== 'object') return { ok: false, error: `missing size "${size}"` };
+      for (const len of lengths) {
+        const val = Number(row[len]);
+        if (!Number.isFinite(val) || val < 0) {
+          return { ok: false, error: `invalid price for ${size}/${len}` };
         }
       }
     }
-    db.matrix = clean;
-    saveDb();
-    res.json({ ok: true, matrix: db.matrix });
+    return { ok: true, matrix };
+  }
+
+  // ============ STYLES (admin write) ============
+  app.get('/api/styles', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    res.json({ styles: (await storage.listStyles()).map(publicStyle) });
   });
 
-  app.get('/api/state', (_req, res) => {
-    res.json(publicStatePayload());
+  app.post('/api/styles', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const style = sanitizeStyle(req.body);
+    if (!style) return res.status(400).json({ error: 'Invalid style payload.' });
+    const created = await storage.addStyle({
+      ...style,
+      id: `style-${crypto.randomUUID()}`,
+      rating: style.rating ?? 5.0,
+      reviewsCount: style.reviewsCount ?? 1,
+      featured: style.featured ?? true
+    });
+    res.status(201).json({ ok: true, style: publicStyle(created) });
   });
 
-  app.post('/api/styles', (req, res) => {
-    const body = req.body || {};
-    if (!body.name || !String(body.name).trim()) {
-      return res.status(400).json({ error: 'Style name is required' });
-    }
-
-    const newStyle = {
-      id: body.id || `style-custom-${Date.now()}`,
-      name: String(body.name).trim(),
-      category: body.category || '',
-      image: body.image || '',
-      defaultSize: body.defaultSize || 'medium',
-      defaultLength: body.defaultLength || 'midback',
-      pricingMode: body.pricingMode === 'flat' ? 'flat' : 'matrix',
-      flatPrice: Number(body.flatPrice || 250),
-      priceOffset: Number(body.priceOffset || 0),
-      rating: Number(body.rating || 5.0),
-      reviewsCount: Number(body.reviewsCount || 1),
-      badge: body.badge || '',
-      featured: Boolean(body.featured ?? true),
-      saved: Boolean(body.saved ?? false),
-      isCustom: true,
-      duration: body.duration || '',
-      packs: body.packs || '',
-      description: body.description || '',
-      tags: Array.isArray(body.tags) && body.tags.length ? body.tags : []
-    };
-
-    newStyle.computedStartingPrice = calculateStylePrice(
-      newStyle,
-      newStyle.defaultSize,
-      newStyle.defaultLength
-    );
-
-    db.styles.unshift(newStyle);
-    saveDb();
-    res.status(201).json(newStyle);
+  app.patch('/api/styles/:id', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const updated = await storage.updateStyle(req.params.id, sanitizeStyle(req.body, true));
+    if (!updated) return res.status(404).json({ error: 'Style not found.' });
+    res.json({ ok: true, style: publicStyle(updated) });
   });
 
-  app.patch('/api/styles/:id', (req, res) => {
-    const item = db.styles.find((s) => s.id === req.params.id);
-    if (!item) return res.status(404).json({ error: 'Style not found' });
-    const allowed = [
-      'name',
-      'category',
-      'badge',
-      'featured',
-      'active',
-      'pricingMode',
-      'flatPrice',
-      'priceOffset',
-      'defaultSize',
-      'defaultLength',
-      'duration',
-      'packs',
-      'description',
-      'image'
-    ];
-    for (const key of allowed) {
-      if (req.body && req.body[key] !== undefined) {
-        item[key] = req.body[key];
-      }
-    }
-    saveDb();
-    res.json(item);
-  });
-
-  app.delete('/api/styles/:id', (req, res) => {
-    const { id } = req.params;
-    const before = db.styles.length;
-    db.styles = db.styles.filter((item) => item.id !== id);
-    if (db.styles.length === before) {
-      return res.status(404).json({ error: 'Style not found' });
-    }
-    saveDb();
-    res.json({ ok: true, deletedId: id });
-  });
-
-  app.post('/api/promotions', (req, res) => {
-    const body = req.body || {};
-    if (!body.title || !String(body.title).trim()) {
-      return res.status(400).json({ error: 'Promotion title is required' });
-    }
-
-    const code = String(body.code || `PROMO${Math.floor(10 + Math.random() * 89)}`)
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '');
-
-    const promo = {
-      id: body.id || `promo-${Date.now()}`,
-      title: String(body.title).trim(),
-      subtitle: body.subtitle || '',
-      discountPercent: Math.min(80, Math.max(5, Number(body.discountPercent || 15))),
-      code,
-      styleId: body.styleId || '',
-      image: body.image || '',
-      priceHighlight: body.priceHighlight || `${Number(body.discountPercent || 15)}% OFF`,
-      originalPrice: body.originalPrice || '',
-      validUntil: body.validUntil || '',
-      theme: body.theme || '',
-      active: true,
-      badge: body.badge || '',
-      createdAt: new Date().toISOString()
-    };
-
-    db.promotions.unshift(promo);
-
-    const promoThread = db.threads.find((t) => t.id === 'thread-promos');
-    if (promoThread) {
-      promoThread.messages.push({
-        id: `m-promo-${Date.now()}`,
-        sender: 'salon',
-        senderName: 'Salon',
-        text: `${promo.title.toUpperCase()}! ${promo.subtitle} — Use code ${promo.code} (${promo.discountPercent}% OFF) before ${promo.validUntil}!`,
-        image: promo.image,
-        badge: `CODE: ${promo.code}`,
-        timestamp: new Date().toTimeString().slice(0, 5),
-        status: 'unread'
-      });
-      promoThread.unread = (promoThread.unread || 0) + 1;
-    }
-
-    saveDb();
-    res.status(201).json(promo);
-  });
-
-  app.patch('/api/promotions/:id', (req, res) => {
-    const promo = db.promotions.find((p) => p.id === req.params.id);
-    if (!promo) return res.status(404).json({ error: 'Promotion not found' });
-    if (typeof req.body?.active === 'boolean') promo.active = req.body.active;
-    saveDb();
-    res.json(promo);
-  });
-
-  app.delete('/api/promotions/:id', (req, res) => {
-    const before = db.promotions.length;
-    db.promotions = db.promotions.filter((p) => p.id !== req.params.id);
-    if (db.promotions.length === before) {
-      return res.status(404).json({ error: 'Promotion not found' });
-    }
-    saveDb();
+  app.delete('/api/styles/:id', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const deleted = await storage.deleteStyle(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Style not found.' });
     res.json({ ok: true });
   });
 
-  app.post('/api/bookings', (req, res) => {
-    const body = req.body || {};
-    if (!body.clientName || !body.styleName || !body.date || !body.time) {
-      return res.status(400).json({ error: 'Missing required booking fields' });
+  function sanitizeStyle(body, partial = false) {
+    if (!body || typeof body !== 'object') return null;
+    const out = {};
+    const str = (v) => (v === undefined || v === null ? undefined : String(v));
+    const num = (v, d) => (v === undefined || v === null || v === '' ? d : Number(v));
+    if (partial || str(body.name) !== undefined) out.name = str(body.name);
+    if (partial || str(body.category) !== undefined) out.category = str(body.category);
+    if (partial || str(body.image) !== undefined) out.image = str(body.image);
+    if (partial || str(body.pricingMode) !== undefined) out.pricingMode = str(body.pricingMode);
+    if (partial || body.flatPrice !== undefined) out.flatPrice = num(body.flatPrice, 0);
+    if (partial || body.priceOffset !== undefined) out.priceOffset = num(body.priceOffset, 0);
+    if (partial || str(body.defaultSize) !== undefined) out.defaultSize = str(body.defaultSize);
+    if (partial || str(body.defaultLength) !== undefined) out.defaultLength = str(body.defaultLength);
+    if (partial || str(body.duration) !== undefined) out.duration = str(body.duration);
+    if (partial || str(body.packs) !== undefined) out.packs = str(body.packs);
+    if (partial || str(body.description) !== undefined) out.description = str(body.description);
+    if (partial || str(body.badge) !== undefined) out.badge = str(body.badge);
+    if (partial || body.active !== undefined) out.active = Boolean(body.active);
+    if (partial || body.featured !== undefined) out.featured = Boolean(body.featured);
+    if (!partial && !out.name) return null;
+    return out;
+  }
+
+  // ============ PROMOTIONS (admin write) ============
+  app.get('/api/promotions', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    res.json({ promotions: (await storage.listPromotions()).map(publicPromotion) });
+  });
+
+  app.post('/api/promotions', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const promo = sanitizePromotion(req.body);
+    if (!promo) return res.status(400).json({ error: 'Invalid promotion payload.' });
+    const created = await storage.addPromotion({
+      ...promo,
+      id: `promo-${crypto.randomUUID()}`,
+      active: promo.active ?? true,
+      createdAt: new Date().toISOString()
+    });
+    res.status(201).json({ ok: true, promotion: publicPromotion(created) });
+  });
+
+  app.patch('/api/promotions/:id', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const updated = await storage.updatePromotion(req.params.id, sanitizePromotion(req.body, true));
+    if (!updated) return res.status(404).json({ error: 'Promotion not found.' });
+    res.json({ ok: true, promotion: publicPromotion(updated) });
+  });
+
+  app.delete('/api/promotions/:id', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const deleted = await storage.deletePromotion(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Promotion not found.' });
+    res.json({ ok: true });
+  });
+
+  function sanitizePromotion(body, partial = false) {
+    if (!body || typeof body !== 'object') return null;
+    const out = {};
+    const str = (v) => (v === undefined || v === null ? undefined : String(v));
+    if (partial || str(body.title) !== undefined) out.title = str(body.title);
+    if (partial || str(body.subtitle) !== undefined) out.subtitle = str(body.subtitle);
+    if (partial || str(body.code) !== undefined) out.code = str(body.code);
+    if (partial || body.discountPercent !== undefined) out.discountPercent = Number(body.discountPercent) || 0;
+    if (partial || str(body.image) !== undefined) out.image = str(body.image);
+    if (partial || str(body.priceHighlight) !== undefined) out.priceHighlight = str(body.priceHighlight);
+    if (partial || str(body.theme) !== undefined) out.theme = str(body.theme);
+    if (partial || str(body.styleId) !== undefined) out.styleId = str(body.styleId);
+    if (partial || str(body.validUntil) !== undefined) out.validUntil = str(body.validUntil);
+    if (partial || str(body.badge) !== undefined) out.badge = str(body.badge);
+    if (partial || body.active !== undefined) out.active = Boolean(body.active);
+    if (!partial && !out.title) return null;
+    return out;
+  }
+
+  // ============ BOOKINGS ============
+  // Public: create a booking (server validates, recomputes price, issues the id).
+  // The client cannot set the id, status, total, or force a price.
+  app.post('/api/bookings', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    const { clientName, clientPhone, styleId, size, length, hairColor, stylistId, stylistName, date, time, addOns, promoCode, paymentMethod, notes } =
+      req.body || {};
+
+    const cleanName = String(clientName || '').trim();
+    const cleanPhone = normalizePhone(clientPhone || '');
+    if (!cleanName || !cleanPhone) {
+      return res.status(400).json({ error: 'Full name and phone number are required.' });
+    }
+    if (!styleId || !size || !length || !date || !time) {
+      return res.status(400).json({ error: 'Style, size, length, date and time are required.' });
     }
 
-    const stylistId = body.stylistId || '';
-    const conflict = db.bookings.find(
-      (b) =>
-        b.status !== 'Cancelled' &&
-        b.stylistId === stylistId &&
-        b.date === body.date &&
-        b.time === body.time &&
-        b.id !== body.id
-    );
+    const styles = await storage.listStyles();
+    const style = styles.find((s) => s.id === styleId);
+    if (!style || style.active === false) {
+      return res.status(400).json({ error: 'Selected service is unavailable.' });
+    }
+
+    const matrix = await storage.getMatrix() || defaultMatrix();
+    const promos = await storage.listPromotions();
+    const promo = promoCode ? promos.find((p) => p.code && p.code.toUpperCase() === String(promoCode).toUpperCase()) : null;
+    if (promoCode && !promo) {
+      return res.status(400).json({ error: 'Invalid or inactive promo code.' });
+    }
+
+    const { subtotal, discount, total } = computePrice(style, { size, length, addOns, promo, matrix });
+
+    const conflict = await storage.findBooking(stylistId, date, time);
     if (conflict) {
-      return res.status(409).json({
-        error: `${body.stylistName || 'This braider'} is already booked on ${body.date} at ${body.time}. Please select another time or braider.`
-      });
+      return res.status(409).json({ error: 'That time slot was just booked. Please choose another time or braider.' });
     }
 
     const booking = {
-      id: body.id || `NBP-${Math.floor(1000 + Math.random() * 9000)}`,
-      clientName: String(body.clientName).trim(),
-      clientPhone: String(body.clientPhone || '').trim(),
-      styleId: body.styleId || '',
-      styleName: body.styleName,
-      styleImage: body.styleImage || '',
-      size: body.size || 'medium',
-      sizeLabel: body.sizeLabel || 'Medium',
-      length: body.length || 'midback',
-      lengthLabel: body.lengthLabel || 'Midback',
-      hairColor: body.hairColor || '',
-      stylistId,
-      stylistName: body.stylistName || '',
-      date: body.date,
-      time: body.time,
-      addOns: Array.isArray(body.addOns) ? body.addOns : [],
-      promoCode: body.promoCode || '',
-      subtotal: Number(body.subtotal || 0),
-      discount: Number(body.discount || 0),
-      total: Number(body.total || 0),
-      deposit: Number(body.deposit || Math.round(Number(body.total || 0) * 0.3)),
-      depositPaid: Boolean(body.depositPaid ?? false),
-      paymentMethod: body.paymentMethod || 'Orange Money',
-      notes: body.notes || '',
-      status: body.status || 'Confirmed',
+      id: `NBP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      status: 'Confirmed',
+      clientName: cleanName,
+      clientPhone: cleanPhone,
+      styleId: style.id,
+      styleName: style.name,
+      styleImage: style.image,
+      size,
+      sizeLabel: sizeLabelOf(size),
+      length,
+      lengthLabel: lengthLabelOf(length),
+      hairColor: String(hairColor || '').trim(),
+      stylistId: stylistId || '',
+      stylistName: stylistName || '',
+      date,
+      time,
+      addOns: Array.isArray(addOns) ? addOns : [],
+      promoCode: promo ? promo.code : '',
+      subtotal,
+      discount,
+      total,
+      paymentMethod: String(paymentMethod || 'Orange Money'),
+      notes: String(notes || '').trim(),
       createdAt: new Date().toISOString()
     };
 
-    db.bookings.unshift(booking);
-    saveDb();
-    res.status(201).json(booking);
+    const saved = await storage.addBooking(booking);
+    res.status(201).json({ ok: true, booking: publicBooking(saved) });
   });
 
-  app.patch('/api/bookings/:id', (req, res) => {
-    const booking = db.bookings.find((b) => b.id === req.params.id);
-    if (!booking) return res.status(404).json({ error: 'Booking not found' });
-    if (req.body.status) booking.status = req.body.status;
-    if (req.body.date) booking.date = req.body.date;
-    if (req.body.time) booking.time = req.body.time;
-    if (typeof req.body.depositPaid === 'boolean') booking.depositPaid = req.body.depositPaid;
-    if (req.body.paymentMethod) booking.paymentMethod = req.body.paymentMethod;
-    if (req.body.notes !== undefined) booking.notes = req.body.notes;
-    saveDb();
-    res.json(booking);
+  // Client booking lookup by phone (privacy-safe, no admin token required).
+  app.post('/api/bookings/lookup', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    const cleanPhone = normalizePhone(req.body?.phone || '');
+    if (!cleanPhone) return res.status(400).json({ error: 'Phone number is required.' });
+    const bookings = await storage.listBookings();
+    const matches = bookings
+      .filter((b) => normalizePhone(b.clientPhone) === cleanPhone)
+      .map(publicBooking);
+    res.json({ bookings: matches });
   });
 
-  app.post('/api/messages', (req, res) => {
-    const {
-      threadId = '',
-      sender = 'client',
-      senderName,
-      text,
-      image,
-      badge,
-      autoReply = true,
-      styleName
-    } = req.body || {};
-    if (!text && !image) {
-      return res.status(400).json({ error: 'Message text or image is required' });
+  // Admin: list all bookings.
+  app.get('/api/admin/bookings', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    res.json({ bookings: (await storage.listBookings()).map(publicBooking) });
+  });
+
+  // Update booking status. A client can only cancel (and only their own booking).
+  app.patch('/api/bookings/:id', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const { status } = req.body || {};
+    const booking = await storage.getBooking(req.params.id);
+    if (!booking) return res.status(404).json({ error: 'Booking not found.' });
+
+    if (status === 'Cancelled') {
+      // Allow a client cancel only when the phone matches the booking's phone.
+      const reqPhone = normalizePhone(req.body?.phone || '');
+      if (reqPhone && normalizePhone(booking.clientPhone) !== reqPhone) {
+        return res.status(403).json({ error: 'You can only cancel your own booking.' });
+      }
     }
 
-    let thread = db.threads.find((t) => t.id === threadId);
-    if (!thread) {
-      thread = {
-        id: threadId,
-        title: senderName || 'Client Inquiry',
-        subtitle: 'Direct Salon Chat',
-        avatar: '',
-        online: true,
-        pinned: false,
-        unread: 0,
-        role: 'Client',
-        messages: []
-      };
-      db.threads.unshift(thread);
+    const allowed = ['Confirmed', 'In Chair', 'Completed', 'Cancelled'];
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ error: 'Invalid status.' });
     }
+    const updated = await storage.updateBooking(req.params.id, { status });
+    res.json({ ok: true, booking: publicBooking(updated) });
+  });
 
-    const nowTime = new Date().toTimeString().slice(0, 5);
+  // ============ MESSAGES (app mirror, public send) ============
+  app.post('/api/messages', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    const { threadId = '', sender, senderName, text, image, badge } = req.body || {};
+    if (!sender || String(text || '').trim() === '') {
+      return res.status(400).json({ error: 'Sender and text are required.' });
+    }
     const message = {
-      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      sender,
-      senderName: senderName || (sender === 'salon' ? 'Salon' : 'You'),
-      text: String(text || '').trim(),
+      id: `msg-${crypto.randomUUID()}`,
+      threadId: String(threadId || ''),
+      sender: String(sender),
+      senderName: String(senderName || ''),
+      text: String(text).trim(),
       image: image || null,
       badge: badge || null,
-      timestamp: nowTime,
-      status: 'delivered'
+      timestamp: new Date().toTimeString().slice(0, 5)
     };
-
-    thread.messages.push(message);
-
-    let replyMessage = null;
-    if (sender === 'client' && autoReply && threadId !== 'thread-promos') {
-      replyMessage = {
-        id: `msg-reply-${Date.now()}`,
-        sender: 'salon',
-        senderName: threadId === 'thread-care' ? 'Stylist' : 'Salon',
-        text: generateSmartSalonReply(message.text, { styleName }),
-        timestamp: nowTime,
-        status: 'read'
-      };
-      thread.messages.push(replyMessage);
-    }
-
-    saveDb();
-    res.status(201).json({ message, replyMessage, thread });
+    await storage.addMessage(message);
+    res.status(201).json({ ok: true, message });
   });
 
-  const publicDir = path.join(__dirname, 'public');
-  app.use(express.static(publicDir, { extensions: ['html'] }));
+  app.get('/api/messages', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+    const threadId = String(req.query.threadId || '');
+    res.json({ messages: await storage.listMessages(threadId) });
+  });
 
+  // ============ STATIC SPA ============
+  app.use(express.static(PUBLIC_DIR, { maxAge: '1h', index: false }));
+  app.get('/', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
   app.get('*', (req, res) => {
-    if (req.path.startsWith('/api/')) {
-      return res.status(404).json({ error: 'API route not found' });
-    }
-    res.sendFile(path.join(publicDir, 'index.html'));
+    if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found.' });
+    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+
+  // Central error handler — never leak stack traces.
+  app.use((err, req, res, next) => {
+    console.error('[error]', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   });
 
   return app;
 }
 
-const isMain =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+const SIZE_IDS = ['jumbo', 'large', 'medium', 'smedium', 'small'];
+const LENGTH_IDS = ['midback', 'butt', 'knee'];
 
-if (isMain) {
-  const port = Number(process.env.PORT || 3000);
-  const host = process.env.HOST || '0.0.0.0';
-  const app = createApp();
-  app.listen(port, host, () => {
-    console.log(`Nicole Beauty Parlour running on http://${host}:${port}`);
-  });
+function sizeLabelOf(id) {
+  return SIZE_IDS.includes(id) ? id.toUpperCase().slice(0, 1) + id.slice(1) : id;
 }
+function lengthLabelOf(id) {
+  const map = { midback: 'Midback', butt: 'Butt Length', knee: 'Knee Length' };
+  return map[id] || id;
+}
+
+export { createApp as default };

@@ -9,33 +9,15 @@ import {
   setPriceMatrix
 } from './data.js';
 
-const STORAGE_KEY = 'nicole_beauty_parlour_state_v4';
+const STORAGE_KEY = 'nicole_beauty_parlour_state_v5';
 const CHANNEL_NAME = 'nicole_beauty_parlour_channel_v4';
 const ADMIN_SESSION_KEY = 'nbp_admin_session_v3';
-const ADMIN_LOCAL_CRED_KEY = 'nbp_admin_offline_cred_v3';
 
 export function normalizePhoneClient(raw = '') {
-  const digits = String(raw).replace(/\D/g, '');
+  const digits = String(raw || '').replace(/\D/g, '');
   if (digits.startsWith('267') && digits.length > 8) return digits.slice(3);
   if (digits.startsWith('0') && digits.length > 8) return digits.slice(1);
   return digits;
-}
-
-async function sha256Hex(input) {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const buf = new TextEncoder().encode(input);
-    const digest = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  // Simple fallback if subtle crypto unavailable on non-HTTPS LAN IP
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return String(h >>> 0);
 }
 
 function clone(val) {
@@ -140,7 +122,8 @@ export class SalonStore {
       return { ok: false, error: 'Please enter both your admin phone number and password.' };
     }
 
-    // 1. Try server verification first
+    // Verify against the server only — there is no offline/local credential
+    // fallback (starter credentials were removed; auth is fail-closed).
     try {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
@@ -150,15 +133,6 @@ export class SalonStore {
 
       if (res.ok) {
         const data = await res.json();
-        const digest = await sha256Hex(`${cleanPhone}::${password}::nbp_salt`);
-        try {
-          localStorage.setItem(
-            ADMIN_LOCAL_CRED_KEY,
-            JSON.stringify({ phone: cleanPhone, name: data.admin?.name || '', digest })
-          );
-        } catch {
-          // Ignore
-        }
         const session = {
           authenticated: true,
           token: data.token,
@@ -172,43 +146,10 @@ export class SalonStore {
         return { ok: true, admin: session.admin };
       }
 
-      // Check if local custom password was set on serverless cold-start
-      const localCred = await this.ensureLocalCredentialSeed();
-      const candidateDigest = await sha256Hex(`${cleanPhone}::${password}::nbp_salt`);
-      if (localCred.phone === cleanPhone && localCred.digest === candidateDigest) {
-        const session = {
-          authenticated: true,
-          token: 'local-verified-session',
-          admin: {
-            name: localCred.name || '',
-            phone: cleanPhone,
-            displayPhone: `+267 ${cleanPhone}`
-          }
-        };
-        this.saveAdminSession(session, remember);
-        return { ok: true, admin: session.admin };
-      }
-
       const errData = await res.json().catch(() => ({}));
       return { ok: false, error: errData.error || 'Incorrect phone number or password.' };
     } catch {
-      // Offline native APK / iOS fallback
-      const localCred = await this.ensureLocalCredentialSeed();
-      const candidateDigest = await sha256Hex(`${cleanPhone}::${password}::nbp_salt`);
-      if (localCred.phone === cleanPhone && localCred.digest === candidateDigest) {
-        const session = {
-          authenticated: true,
-          token: 'offline-owner-session',
-          admin: {
-            name: localCred.name || '',
-            phone: cleanPhone,
-            displayPhone: `+267 ${cleanPhone}`
-          }
-        };
-        this.saveAdminSession(session, remember);
-        return { ok: true, admin: session.admin };
-      }
-      return { ok: false, error: 'Incorrect phone number or password.' };
+      return { ok: false, error: 'Cannot reach the server. Please try again.' };
     }
   }
 
@@ -217,9 +158,7 @@ export class SalonStore {
   }
 
   async updateAdminCredentials({ currentPassword, newPhone, newPassword, ownerName }) {
-    const cleanPhone = normalizePhoneClient(
-      newPhone || this.adminSession?.admin?.phone || '72517904'
-    );
+    const cleanPhone = normalizePhoneClient(newPhone || this.adminSession?.admin?.phone || '');
     if (cleanPhone.length < 7) {
       return { ok: false, error: 'Please enter a valid phone number (at least 7 digits).' };
     }
@@ -227,67 +166,25 @@ export class SalonStore {
       return { ok: false, error: 'New password must be at least 6 characters.' };
     }
 
-    // Verify against server if reachable
+    // Verify and rotate on the server only — no local/offline fallback.
     try {
       const res = await fetch('/api/admin/credentials', {
         method: 'PATCH',
         headers: this.getAuthHeaders(),
         body: JSON.stringify({ currentPassword, newPhone: cleanPhone, newPassword, ownerName })
       });
-      if (res.ok) {
-        const data = await res.json();
-        const finalPass = newPassword || currentPassword;
-        const digest = await sha256Hex(`${cleanPhone}::${finalPass}::nbp_salt`);
-        localStorage.setItem(
-          ADMIN_LOCAL_CRED_KEY,
-          JSON.stringify({ phone: cleanPhone, name: data.admin.name, digest })
-        );
-        this.saveAdminSession(
-          {
-            authenticated: true,
-            token: data.token,
-            admin: data.admin
-          },
-          true
-        );
-        return { ok: true, admin: data.admin };
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: data.error || 'Could not update credentials.' };
       }
-      const errBody = await res.json().catch(() => ({}));
-      if (res.status === 403 || res.status === 400) {
-        return { ok: false, error: errBody.error || 'Could not update credentials.' };
-      }
+      this.saveAdminSession(
+        { authenticated: true, token: data.token, admin: data.admin },
+        true
+      );
+      return { ok: true, admin: data.admin };
     } catch {
-      // Offline fallback below
+      return { ok: false, error: 'Cannot reach the server. Please try again.' };
     }
-
-    // Local verification fallback (for serverless cold resets or offline native app)
-    const localCred = await this.ensureLocalCredentialSeed();
-    const curDigest = await sha256Hex(`${localCred.phone}::${currentPassword}::nbp_salt`);
-    if (curDigest !== localCred.digest) {
-      return { ok: false, error: 'Current password is incorrect.' };
-    }
-
-    const finalPass = newPassword || currentPassword;
-    const newDigest = await sha256Hex(`${cleanPhone}::${finalPass}::nbp_salt`);
-    const updatedName = (ownerName && ownerName.trim()) || localCred.name || '';
-    localStorage.setItem(
-      ADMIN_LOCAL_CRED_KEY,
-      JSON.stringify({ phone: cleanPhone, name: updatedName, digest: newDigest })
-    );
-    const admin = {
-      name: updatedName,
-      phone: cleanPhone,
-      displayPhone: `+267 ${cleanPhone}`
-    };
-    this.saveAdminSession(
-      {
-        authenticated: true,
-        token: this.adminSession?.token || 'local-verified-session',
-        admin
-      },
-      true
-    );
-    return { ok: true, admin };
   }
 
   /* ================= STATE PERSISTENCE ================= */

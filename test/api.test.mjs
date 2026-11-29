@@ -1,0 +1,324 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server.js';
+import {
+  hashPassword,
+  verifyPassword,
+  signAdminToken,
+  verifyAdminToken
+} from '../lib/auth.js';
+
+// Isolate the memory driver to a temp file and configure real (test) secrets.
+const TMP_DB = path.join(os.tmpdir(), `nbp-test-${Date.now()}.json`);
+process.env.STORAGE_DRIVER = 'memory';
+process.env.NBP_DATA_FILE = TMP_DB;
+process.env.ADMIN_TOKEN_SECRET = 'test-secret-please-change';
+process.env.ADMIN_PHONE = '72517904';
+process.env.ADMIN_PASSWORD = 'TestPass123';
+process.env.SITE_URL = 'https://nicole-beauty-parlour.vercel.app';
+
+function withApp(fn) {
+  return (async () => {
+    const app = await createApp();
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      return await fn(base);
+    } finally {
+      server.close();
+    }
+  })();
+}
+
+function jfetch(base, method, url, { body, token, origin } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (origin) headers.Origin = origin;
+  return fetch(`${base}${url}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+}
+
+// ---------- helpers (lib/auth) ----------
+test('auth helpers hash/verify and sign/verify tokens (12h expiry)', () => {
+  const hash = hashPassword('secret', 'salt123');
+  assert.ok(hash.includes('salt123:'));
+  assert.ok(verifyPassword('secret', hash));
+  assert.equal(verifyPassword('wrong', hash), false);
+  assert.equal(verifyPassword('secret', 'not-a-hash'), false);
+
+  const token = signAdminToken('72517904', 'k');
+  const payload = verifyAdminToken(token, 'k');
+  assert.equal(payload.phone, '72517904');
+  assert.equal(payload.role, 'owner');
+  assert.ok(payload.exp - Date.now() <= 12 * 60 * 60 * 1000 + 1000);
+
+  assert.equal(verifyAdminToken(token, 'other-key'), null);
+  assert.equal(verifyAdminToken('garbage', 'k'), null);
+
+  // Tampered token (expired payload) is rejected.
+  const forgedPayload = Buffer.from(
+    JSON.stringify({ phone: '72517904', role: 'owner', exp: Date.now() - 1000 })
+  ).toString('base64url');
+  assert.equal(verifyAdminToken(`${forgedPayload}.abc`, 'k'), null);
+});
+
+// ---------- privacy ----------
+test('privacy: /api/state is public but leaks no bookings or messages', async () => {
+  await withApp(async (base) => {
+    const res = await jfetch(base, 'GET', '/api/state');
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.ok(Array.isArray(data.styles));
+    assert.ok(Array.isArray(data.promotions));
+    assert.ok(data.matrix);
+    // Must not expose private data.
+    assert.equal(data.bookings, undefined);
+    assert.equal(data.threads, undefined);
+    assert.equal(data.messages, undefined);
+    assert.equal(data.admin, undefined);
+  });
+});
+
+// ---------- auth ----------
+test('auth: no default credentials; env login works; writes require token', async () => {
+  await withApp(async (base) => {
+    // Wrong password is rejected (no starter fallback).
+    const bad = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'WrongPass' }
+    });
+    assert.equal(bad.status, 401);
+
+    // Valid env credentials succeed.
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '+267 72 517 904', password: 'TestPass123' }
+    });
+    assert.equal(login.status, 200);
+    const { token } = await login.json();
+    assert.ok(token);
+
+    // Session check.
+    const ses = await jfetch(base, 'GET', '/api/admin/session', { token });
+    assert.equal(ses.status, 200);
+    assert.equal((await ses.json()).authenticated, true);
+
+    // Write routes require a token (no-token is 401).
+    const noAuth = await jfetch(base, 'POST', '/api/styles', {
+      body: { name: 'Should Not Create' }
+    });
+    assert.equal(noAuth.status, 401);
+
+    const badToken = await jfetch(base, 'POST', '/api/styles', {
+      body: { name: 'Should Not Create' },
+      token: 'not-a-valid-token'
+    });
+    assert.equal(badToken.status, 401);
+
+    // Valid token works and returns the created style.
+    const create = await jfetch(base, 'POST', '/api/styles', {
+      body: { name: 'Test Wave', category: 'Boho & Curls', pricingMode: 'flat', flatPrice: 300 },
+      token
+    });
+    assert.equal(create.status, 201);
+    const created = await create.json();
+    assert.equal(created.style.name, 'Test Wave');
+
+    // Admin list is protected.
+    const noAuthAdmin = await jfetch(base, 'GET', '/api/admin/bookings');
+    assert.equal(noAuthAdmin.status, 401);
+    const adminBookings = await jfetch(base, 'GET', '/api/admin/bookings', { token });
+    assert.equal(adminBookings.status, 200);
+
+    // Cleanup.
+    await jfetch(base, 'DELETE', `/api/styles/${created.style.id}`, { token });
+  });
+});
+
+test('auth: CORS is restricted to the configured site origin', async () => {
+  await withApp(async (base) => {
+    // Same-origin allowed.
+    const ok = await jfetch(base, 'GET', '/api/state', {
+      origin: 'https://nicole-beauty-parlour.vercel.app'
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('access-control-allow-origin'), 'https://nicole-beauty-parlour.vercel.app');
+
+    // Disallowed origin gets no CORS allow-origin header.
+    const bad = await jfetch(base, 'GET', '/api/state', { origin: 'https://evil.example.com' });
+    assert.equal(bad.status, 200);
+    assert.equal(bad.headers.get('access-control-allow-origin'), null);
+  });
+});
+
+// ---------- booking ----------
+test('booking: server recomputes price, issues id, and rejects double-booking (409)', async () => {
+  await withApp(async (base) => {
+    // Seed a booking: client-supplied total is ignored.
+    const res = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Test Client',
+        clientPhone: '+267 72 000 111',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-1',
+        stylistName: 'Nicole',
+        date: '2026-12-19',
+        time: '14:30',
+        total: 1 // must be ignored
+      }
+    });
+    assert.equal(res.status, 201);
+    const { booking } = await res.json();
+    assert.match(booking.id, /^NBP-/);
+    assert.equal(booking.total, 130); // jumbo × midback from the matrix
+    assert.equal(booking.status, 'Confirmed');
+    assert.equal(booking.sizeLabel, 'Jumbo');
+
+    // Same braider + date + time -> 409 Conflict.
+    const conflict = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Other',
+        clientPhone: '+267 72 000 222',
+        styleId: 'box-braids',
+        size: 'large',
+        length: 'butt',
+        stylistId: 'chair-1',
+        stylistName: 'Nicole',
+        date: '2026-12-19',
+        time: '14:30'
+      }
+    });
+    assert.equal(conflict.status, 409);
+  });
+});
+
+test('booking: invalid promo and bad input are rejected', async () => {
+  await withApp(async (base) => {
+    const badPromo = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'A',
+        clientPhone: '+267 72 000 333',
+        styleId: 'knotless',
+        size: 'medium',
+        length: 'midback',
+        stylistId: 'chair-2',
+        date: '2026-12-20',
+        time: '09:00',
+        promoCode: 'NOPE'
+      }
+    });
+    assert.equal(badPromo.status, 400);
+
+    const missing = await jfetch(base, 'POST', '/api/bookings', {
+      body: { clientName: 'A' }
+    });
+    assert.equal(missing.status, 400);
+  });
+});
+
+test('booking: client lookup by phone; cancel restricted to own phone match', async () => {
+  await withApp(async (base) => {
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'TestPass123' }
+    });
+    const { token } = await login.json();
+
+    const created = await (
+      await jfetch(base, 'POST', '/api/bookings', {
+        body: {
+          clientName: 'Lookup Client',
+          clientPhone: '+267 72 111 222',
+          styleId: 'knotless',
+          size: 'medium',
+          length: 'midback',
+          stylistId: 'chair-3',
+          date: '2026-12-21',
+          time: '10:00'
+        }
+      })
+    ).json();
+
+    // Lookup by phone (public, privacy-safe).
+    const lookup = await jfetch(base, 'POST', '/api/bookings/lookup', {
+      body: { phone: '+267 72 111 222' }
+    });
+    assert.equal(lookup.status, 200);
+    const found = (await lookup.json()).bookings;
+    assert.equal(found.length, 1);
+    assert.equal(found[0].id, created.booking.id);
+
+    // A different phone cannot cancel the booking (403).
+    const wrongCancel = await jfetch(base, 'PATCH', `/api/bookings/${created.booking.id}`, {
+      body: { status: 'Cancelled', phone: '+267 72 999 999' },
+      token
+    });
+    assert.equal(wrongCancel.status, 403);
+
+    // Owner phone can cancel.
+    const okCancel = await jfetch(base, 'PATCH', `/api/bookings/${created.booking.id}`, {
+      body: { status: 'Cancelled', phone: '+267 72 111 222' },
+      token
+    });
+    assert.equal(okCancel.status, 200);
+    assert.equal((await okCancel.json()).booking.status, 'Cancelled');
+  });
+});
+
+// ---------- matrix ----------
+test('matrix: admin PATCH validates & persists; client PATCH is rejected', async () => {
+  await withApp(async (base) => {
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'TestPass123' }
+    });
+    const { token } = await login.json();
+
+    // Unauthenticated PATCH is rejected.
+    const noAuth = await jfetch(base, 'PATCH', '/api/pricing', {
+      body: { matrix: { jumbo: { midback: 1, butt: 2, knee: 3 } } }
+    });
+    assert.equal(noAuth.status, 401);
+
+    // Invalid matrix (missing a size) is rejected.
+    const invalid = await jfetch(base, 'PATCH', '/api/pricing', {
+      body: { matrix: { jumbo: { midback: 1, butt: 2, knee: 3 } } },
+      token
+    });
+    assert.equal(invalid.status, 400);
+
+    // Valid matrix persists.
+    const valid = await jfetch(base, 'PATCH', '/api/pricing', {
+      body: {
+        matrix: {
+          jumbo: { midback: 130, butt: 160, knee: 200 },
+          large: { midback: 160, butt: 200, knee: 250 },
+          medium: { midback: 180, butt: 250, knee: 300 },
+          smedium: { midback: 200, butt: 300, knee: 400 },
+          small: { midback: 250, butt: 350, knee: 500 }
+        }
+      },
+      token
+    });
+    assert.equal(valid.status, 200);
+    assert.equal((await valid.json()).matrix.jumbo.midback, 130);
+
+    const fetched = await jfetch(base, 'GET', '/api/pricing', { token });
+    assert.equal((await fetched.json()).matrix.small.knee, 500);
+  });
+});
+
+// ---------- cleanup ----------
+test.after(() => {
+  try {
+    fs.rmSync(TMP_DB, { force: true });
+  } catch {
+    // ignore
+  }
+});

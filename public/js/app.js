@@ -1776,18 +1776,6 @@ function bindEvents() {
     e.currentTarget.textContent = show ? 'Hide' : 'Show';
   });
 
-  document.getElementById('toggleStarterCredsBtn')?.addEventListener('click', () => {
-    document.getElementById('starterCredsBox')?.classList.toggle('hidden');
-  });
-
-  document.getElementById('fillStarterCredsBtn')?.addEventListener('click', () => {
-    const ph = document.getElementById('adminPhoneInput');
-    const pw = document.getElementById('adminPasswordInput');
-    if (ph) ph.value = '72517904';
-    if (pw) pw.value = 'Nicole2026';
-    document.getElementById('adminLoginError')?.classList.add('hidden');
-  });
-
   document.getElementById('adminLoginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const phone = document.getElementById('adminPhoneInput')?.value.trim() || '';
