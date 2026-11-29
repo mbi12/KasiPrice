@@ -314,6 +314,84 @@ test('matrix: admin PATCH validates & persists; client PATCH is rejected', async
   });
 });
 
+// ---------- availability ----------
+test('booking: public availability returns only taken times (privacy-safe)', async () => {
+  await withApp(async (base) => {
+    // Create a booking at a known slot.
+    await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Avail Client',
+        clientPhone: '+267 72 555 000',
+        styleId: 'knotless',
+        size: 'medium',
+        length: 'midback',
+        stylistId: 'chair-1',
+        date: '2026-12-22',
+        time: '10:30'
+      }
+    });
+
+    const res = await jfetch(base, 'GET', '/api/bookings/availability?stylistId=chair-1&date=2026-12-22');
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.deepEqual(data.taken, ['10:30']);
+    assert.equal(data.stylistId, 'chair-1');
+    // No client data leaked.
+    assert.equal(data.clientName, undefined);
+  });
+});
+
+// ---------- admin walk-in ----------
+test('booking: admin walk-in may set status & price (authenticated)', async () => {
+  await withApp(async (base) => {
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'TestPass123' }
+    });
+    const { token } = await login.json();
+
+    const res = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Walk-in Client',
+        clientPhone: '+267 72 666 000',
+        styleId: 'softdread',
+        stylistId: 'chair-2',
+        date: '2026-12-23',
+        time: '14:30',
+        status: 'In Chair',
+        total: 320,
+        subtotal: 320,
+        discount: 0,
+        paymentMethod: 'Salon Desk / Walk-In'
+      },
+      token
+    });
+    assert.equal(res.status, 201);
+    const { booking } = await res.json();
+    assert.equal(booking.status, 'In Chair');
+    assert.equal(booking.total, 320);
+
+    // An unauthenticated client cannot force a custom status/price.
+    const clientRes = await jfetch(base, 'POST', '/api/bookings', {
+      body: {
+        clientName: 'Sneaky',
+        clientPhone: '+267 72 666 001',
+        styleId: 'knotless',
+        size: 'jumbo',
+        length: 'midback',
+        stylistId: 'chair-3',
+        date: '2026-12-23',
+        time: '14:30',
+        status: 'Completed',
+        total: 1
+      }
+    });
+    assert.equal(clientRes.status, 201);
+    const { booking: cb } = await clientRes.json();
+    assert.equal(cb.status, 'Confirmed');
+    assert.equal(cb.total, 130); // server-computed, client total ignored
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {

@@ -99,23 +99,6 @@ export class SalonStore {
     return headers;
   }
 
-  async ensureLocalCredentialSeed() {
-    try {
-      const existing = localStorage.getItem(ADMIN_LOCAL_CRED_KEY);
-      if (existing) return JSON.parse(existing);
-      const digest = await sha256Hex('72517904::Nicole2026::nbp_salt');
-      const seed = {
-        phone: '72517904',
-        name: '',
-        digest
-      };
-      localStorage.setItem(ADMIN_LOCAL_CRED_KEY, JSON.stringify(seed));
-      return seed;
-    } catch {
-      return { phone: '72517904', name: '', digest: '' };
-    }
-  }
-
   async loginAdmin({ phone, password, remember = true }) {
     const cleanPhone = normalizePhoneClient(phone);
     if (!cleanPhone || !password) {
@@ -187,29 +170,51 @@ export class SalonStore {
     }
   }
 
-  /* ================= STATE PERSISTENCE ================= */
+  /* ================= STATE PERSISTENCE =================
+   * The server is the source of truth for styles, promotions, the price matrix
+   * and bookings. LocalStorage (v5) is only a cache for the catalog + matrix +
+   * notifications. Bookings and messages are NOT persisted locally.
+   */
   loadLocal() {
+    let cached = null;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.styles) && parsed.styles.length) {
-          if (parsed.matrix && typeof parsed.matrix === 'object') {
-            setPriceMatrix(parsed.matrix);
-          }
-          return parsed;
-        }
-      }
+      if (raw) cached = JSON.parse(raw);
     } catch {
-      // Ignore storage errors
+      // Ignore storage errors / corrupt data
     }
-    setPriceMatrix(OFFICIAL_PRICE_MATRIX);
-    return getDefaultState();
+
+    const state = {
+      matrix: structuredClone(OFFICIAL_PRICE_MATRIX),
+      styles: clone(INITIAL_HAIRSTYLES),
+      promotions: clone(INITIAL_PROMOTIONS),
+      bookings: [],
+      threads: [],
+      notifications: []
+    };
+
+    if (cached && typeof cached === 'object') {
+      if (Array.isArray(cached.styles) && cached.styles.length) state.styles = cached.styles;
+      if (Array.isArray(cached.promotions)) state.promotions = cached.promotions;
+      if (cached.matrix && typeof cached.matrix === 'object') {
+        state.matrix = cached.matrix;
+        setPriceMatrix(cached.matrix);
+      }
+      if (Array.isArray(cached.notifications)) state.notifications = cached.notifications;
+    }
+    return state;
   }
 
   saveLocal(broadcast = true) {
+    // Persist only the cacheable catalog/matrix/notifications — never bookings.
+    const persistable = {
+      matrix: this.state.matrix,
+      styles: this.state.styles,
+      promotions: this.state.promotions,
+      notifications: this.state.notifications
+    };
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
       if (broadcast && this.channel) {
         this.channel.postMessage({ type: 'STATE_UPDATED', ts: Date.now() });
       }
@@ -230,39 +235,28 @@ export class SalonStore {
     }
   }
 
+  // Server-as-truth sync. Server data replaces the local cache.
   async syncFromServer() {
     try {
       const res = await fetch('/api/state', { headers: { Accept: 'application/json' } });
       if (!res.ok) return;
-      const serverData = await res.json();
-      if (!serverData || !Array.isArray(serverData.styles)) return;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.styles)) return;
 
-      const mergeById = (localArr = [], serverArr = []) => {
-        const map = new Map();
-        for (const item of serverArr) map.set(item.id, item);
-        for (const item of localArr) {
-          if (!map.has(item.id)) map.set(item.id, item);
-          else {
-            const srv = map.get(item.id);
-            map.set(item.id, { ...srv, ...item });
-          }
-        }
-        return Array.from(map.values());
-      };
-
-      this.state.styles = mergeById(this.state.styles, serverData.styles);
-      this.state.promotions = mergeById(this.state.promotions, serverData.promotions);
-      this.state.bookings = mergeById(this.state.bookings, serverData.bookings);
-      if (serverData.matrix && typeof serverData.matrix === 'object') {
-        this.state.matrix = serverData.matrix;
-        setPriceMatrix(serverData.matrix);
-      }
-      if (!this.state.threads?.length && Array.isArray(serverData.threads)) {
-        this.state.threads = serverData.threads;
+      this.state.styles = data.styles;
+      this.state.promotions = data.promotions || [];
+      if (data.matrix && typeof data.matrix === 'object') {
+        this.state.matrix = data.matrix;
+        setPriceMatrix(data.matrix);
       }
       this.saveLocal(false);
+
+      // If signed in, refresh the booking cache from the server.
+      if (this.isAdmin()) {
+        await this.fetchAdminBookings();
+      }
     } catch {
-      // Offline mode works seamlessly
+      // Offline: keep the last-known cache
     }
   }
 
@@ -294,80 +288,63 @@ export class SalonStore {
   }
 
   async addStyle(stylePayload) {
-    const newStyle = {
-      id: `style-custom-${Date.now()}`,
-      rating: 5.0,
-      reviewsCount: 1,
-      featured: true,
-      saved: false,
-      isCustom: true,
-      ...stylePayload
-    };
-
-    this.state.styles.unshift(newStyle);
     this.addNotification({
       title: 'New Couture Style Published',
-      body: `"${newStyle.name}" is now live across Runway, Gallery & Booking!`,
+      body: `"${stylePayload.name}" is now live across Services, Price List & Booking!`,
       type: 'style'
     });
 
-    try {
-      await fetch('/api/styles', {
-        method: 'POST',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify(newStyle)
-      });
-    } catch {
-      // Saved locally
+    const res = await fetch('/api/styles', {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(stylePayload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not publish the service.');
     }
-
-    return newStyle;
+    await this.syncFromServer();
+    return this.state.styles[0];
   }
 
   async updateStyle(styleId, patch) {
-    const item = this.state.styles.find((s) => s.id === styleId);
-    if (!item) return null;
-    Object.assign(item, patch);
-    this.saveLocal();
-    try {
-      await fetch(`/api/styles/${encodeURIComponent(styleId)}`, {
-        method: 'PATCH',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify(patch)
-      });
-    } catch {
-      // Synced locally
+    const res = await fetch(`/api/styles/${encodeURIComponent(styleId)}`, {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(patch)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not update the service.');
     }
-    return item;
+    await this.syncFromServer();
+    return this.state.styles.find((s) => s.id === styleId) || null;
   }
 
   async updateMatrix(matrix) {
-    this.state.matrix = matrix;
     setPriceMatrix(matrix);
-    this.saveLocal();
-    try {
-      await fetch('/api/pricing', {
-        method: 'PATCH',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify({ matrix })
-      });
-    } catch {
-      // Saved locally
+    const res = await fetch('/api/pricing', {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ matrix })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not save the price matrix.');
     }
+    await this.syncFromServer();
     return this.state.matrix;
   }
 
   async deleteStyle(styleId) {
-    this.state.styles = this.state.styles.filter((s) => s.id !== styleId);
-    this.saveLocal();
-    try {
-      await fetch(`/api/styles/${encodeURIComponent(styleId)}`, {
-        method: 'DELETE',
-        headers: this.getAuthHeaders()
-      });
-    } catch {
-      // Removed locally
+    const res = await fetch(`/api/styles/${encodeURIComponent(styleId)}`, {
+      method: 'DELETE',
+      headers: this.getAuthHeaders()
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error('Could not delete the service.');
     }
+    await this.syncFromServer();
   }
 
   async createPromotion(promoPayload) {
@@ -375,80 +352,49 @@ export class SalonStore {
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
 
-    const promo = {
-      id: `promo-${Date.now()}`,
-      active: true,
-      createdAt: new Date().toISOString(),
-      ...promoPayload,
-      code
-    };
-
-    this.state.promotions.unshift(promo);
-
-    const promoThread = this.state.threads.find((t) => t.id === 'thread-promos');
-    if (promoThread) {
-      promoThread.messages.push({
-        id: `m-promo-${Date.now()}`,
-        sender: 'salon',
-        senderName: 'Salon',
-        text: `NEW CAMPAIGN: ${promo.title} — ${promo.subtitle} Apply code ${promo.code} for ${promo.discountPercent}% OFF (until ${promo.validUntil}).`,
-        image: promo.image,
-        badge: `PROMO • ${promo.code}`,
-        timestamp: new Date().toTimeString().slice(0, 5),
-        status: 'unread'
-      });
-      promoThread.unread = (promoThread.unread || 0) + 1;
-    }
-
     this.addNotification({
-      title: `Campaign Live: ${promo.title}`,
-      body: `Code ${promo.code} (${promo.discountPercent}% OFF) published to Runway & VIP Channel.`,
+      title: `Campaign Live: ${promoPayload.title}`,
+      body: `Code ${code} (${promoPayload.discountPercent}% OFF) published to the site.`,
       type: 'promo'
     });
 
-    try {
-      await fetch('/api/promotions', {
-        method: 'POST',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify(promo)
-      });
-    } catch {
-      // Saved locally
+    const res = await fetch('/api/promotions', {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ ...promoPayload, code })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not publish the promotion.');
     }
-
-    return promo;
+    await this.syncFromServer();
+    return this.state.promotions[0];
   }
 
   async togglePromotion(promoId) {
     const promo = this.state.promotions.find((p) => p.id === promoId);
-    if (!promo) return null;
-    promo.active = !promo.active;
-    this.saveLocal();
-    try {
-      await fetch(`/api/promotions/${encodeURIComponent(promoId)}`, {
-        method: 'PATCH',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify({ active: promo.active })
-      });
-    } catch {
-      // Synced locally
-    }
-    return promo;
+    const next = promo ? !promo.active : true;
+    const res = await fetch(`/api/promotions/${encodeURIComponent(promoId)}`, {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ active: next })
+    });
+    if (!res.ok) throw new Error('Could not update the promotion.');
+    await this.syncFromServer();
+    return this.state.promotions.find((p) => p.id === promoId) || null;
   }
 
   async deletePromotion(promoId) {
-    this.state.promotions = this.state.promotions.filter((p) => p.id !== promoId);
-    this.saveLocal();
-    try {
-      await fetch(`/api/promotions/${encodeURIComponent(promoId)}`, {
-        method: 'DELETE',
-        headers: this.getAuthHeaders()
-      });
-    } catch {
-      // Removed locally
-    }
+    const res = await fetch(`/api/promotions/${encodeURIComponent(promoId)}`, {
+      method: 'DELETE',
+      headers: this.getAuthHeaders()
+    });
+    if (!res.ok && res.status !== 404) throw new Error('Could not delete the promotion.');
+    await this.syncFromServer();
   }
 
+  // Synchronous check over the in-memory booking cache (used for slot display).
+  // The authoritative check is the server availability endpoint + 409 on submit.
   isSlotBooked(stylistId, date, time) {
     return this.state.bookings.some(
       (b) =>
@@ -475,139 +421,88 @@ export class SalonStore {
     }
   }
 
-  async createBooking(bookingPayload) {
-    const stylistId = bookingPayload.stylistId || '';
-    if (this.isSlotBooked(stylistId, bookingPayload.date, bookingPayload.time)) {
-      throw new Error(
-        `${bookingPayload.stylistName || 'This braider'} is already booked on ${bookingPayload.date} at ${bookingPayload.time}. Please choose another time or braider.`
+  // ---- server-backed booking operations ----
+  async fetchAvailability(stylistId, date) {
+    try {
+      const res = await fetch(
+        `/api/bookings/availability?stylistId=${encodeURIComponent(stylistId)}&date=${encodeURIComponent(date)}`
       );
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data.taken) ? data.taken : [];
+    } catch {
+      return null; // offline -> fall back to the local cache below
+    }
+  }
+
+  async fetchClientBookings(phone) {
+    const res = await fetch('/api/bookings/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.bookings) ? data.bookings : [];
+  }
+
+  async fetchAdminBookings() {
+    try {
+      const res = await fetch('/api/admin/bookings', { headers: this.getAuthHeaders() });
+      if (!res.ok) return [];
+      const data = await res.json();
+      this.state.bookings = Array.isArray(data.bookings) ? data.bookings : [];
+      this.emit();
+      return this.state.bookings;
+    } catch {
+      return this.state.bookings;
+    }
+  }
+
+  async createBooking(bookingPayload) {
+    if (bookingPayload.clientPhone) this.saveClientPhone(bookingPayload.clientPhone);
+
+    const res = await fetch('/api/bookings', {
+      method: 'POST',
+      // When signed in as admin (walk-in), the server accepts the admin-set
+      // status/price; otherwise it computes the price and rejects tampering.
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(bookingPayload)
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const message = data.error || 'Could not complete the booking.';
+      const err = new Error(message);
+      err.status = res.status;
+      throw err;
     }
 
-    const booking = {
-      id: `NBP-${Math.floor(1000 + Math.random() * 9000)}`,
-      status: 'Confirmed',
-      createdAt: new Date().toISOString(),
-      ...bookingPayload
-    };
-
-    if (booking.clientPhone) {
-      this.saveClientPhone(booking.clientPhone);
-    }
-
+    const booking = data.booking;
     this.state.bookings.unshift(booking);
-
-    const mainThread = this.state.threads.find((t) => t.id === '');
-    if (mainThread) {
-      const nowTime = new Date().toTimeString().slice(0, 5);
-      mainThread.messages.push({
-        id: `m-bk-client-${Date.now()}`,
-        sender: 'client',
-        senderName: booking.clientName,
-        text: `New Booking (${booking.id}): ${booking.styleName} (${booking.sizeLabel} • ${booking.lengthLabel}${booking.hairColor ? ` • ${booking.hairColor}` : ''}) on ${booking.date} at ${booking.time} — Total P${booking.total}`,
-        image: booking.styleImage,
-        badge: `BOOKING ${booking.id}`,
-        timestamp: nowTime,
-        status: 'read'
-      });
-      mainThread.messages.push({
-        id: `m-bk-salon-${Date.now() + 1}`,
-        sender: 'salon',
-        senderName: 'Salon',
-        text: `Thank you ${booking.clientName}! Your appointment with ${booking.stylistName} on ${booking.date} at ${booking.time} is confirmed (Ref: ${booking.id}).`,
-        timestamp: nowTime,
-        status: 'unread'
-      });
-      mainThread.unread = (mainThread.unread || 0) + 1;
-    }
-
     this.addNotification({
       title: `Booking Confirmed (${booking.id})`,
       body: `${booking.styleName} • ${booking.date} at ${booking.time} • P${booking.total}`,
       type: 'booking'
     });
-
-    try {
-      await fetch('/api/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(booking)
-      });
-    } catch {
-      // Saved locally
-    }
-
     return booking;
   }
 
-  async updateBookingStatus(bookingId, patch) {
-    const booking = this.state.bookings.find((b) => b.id === bookingId);
-    if (!booking) return null;
-    Object.assign(booking, patch);
-    this.saveLocal();
-    try {
-      await fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
-        method: 'PATCH',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify(patch)
-      });
-    } catch {
-      // Saved locally
-    }
-    return booking;
-  }
+  async updateBookingStatus(bookingId, patch, clientPhone) {
+    const body = { ...patch };
+    if (patch.status === 'Cancelled' && clientPhone) body.phone = clientPhone;
 
-  markThreadRead(threadId) {
-    const thread = this.state.threads.find((t) => t.id === threadId);
-    if (!thread) return;
-    thread.unread = 0;
-    thread.messages.forEach((m) => {
-      m.status = 'read';
+    const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(body)
     });
-    this.saveLocal();
-  }
-
-  generateLocalSalonReply(userText = '', styleName = '') {
-    // Demo/mockup replies have been cleared. Return a neutral acknowledgment.
-    if (styleName) {
-      return `Thanks for your interest in "${styleName}". Add your braid details and tap Reserve to book your chair.`;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not update the booking.');
     }
-    return 'Thanks for your message! Add your salon details and we will be happy to help you book your chair.';
-  }
-
-  sendMessage({ threadId = '', sender = 'client', senderName, text, image = null, badge = null, styleName = '' }) {
-    const thread = this.state.threads.find((t) => t.id === threadId);
-    if (!thread) return null;
-
-    const nowTime = new Date().toTimeString().slice(0, 5);
-    const msg = {
-      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      sender,
-      senderName: senderName || (sender === 'salon' ? 'Salon' : 'You'),
-      text: String(text || '').trim(),
-      image,
-      badge,
-      timestamp: nowTime,
-      status: 'delivered'
-    };
-
-    thread.messages.push(msg);
-    this.saveLocal();
-
-    fetch('/api/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        threadId,
-        sender,
-        senderName: msg.senderName,
-        text: msg.text,
-        image,
-        badge,
-        autoReply: false,
-        styleName
-      })
-    }).catch(() => {});
-
-    return msg;
+    await this.fetchAdminBookings();
+    const updated = this.state.bookings.find((b) => b.id === bookingId);
+    return updated || null;
   }
 }

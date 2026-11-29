@@ -11,6 +11,9 @@ import {
   STYLISTS,
   ADD_ONS,
   TIME_SLOTS,
+  SALON_TIMEZONE,
+  CLOSED_WEEKDAYS,
+  SALON_HOURS,
   calculateStylePrice
 } from './data.js';
 import { SalonStore, normalizePhoneClient } from './store.js';
@@ -46,6 +49,7 @@ const ui = {
   bookAddOnIds: new Set(),
   appliedPromo: null,
   lookupPhone: '',
+  slotTaken: null,
   // Chat state
   senderMode: 'client',
   pendingChatAttachment: null,
@@ -92,24 +96,42 @@ function photoHtml(src, alt = '', cls = '') {
   </div>`;
 }
 
+// Returns the next `days` selectable salon dates, computed in the salon's
+// local timezone (Africa/Gaborone) and skipping CLOSED_WEEKDAYS.
 function getUpcomingDates(days = 14) {
   const out = [];
-  const base = new Date();
+  const closed = new Set(CLOSED_WEEKDAYS);
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  for (let i = 0; i < days; i++) {
+  // Today's calendar date in the salon timezone (en-CA => YYYY-MM-DD).
+  const tzNow = new Date();
+  const [yyyy, mm, dd] = new Intl.DateTimeFormat('en-CA', {
+    timeZone: SALON_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  })
+    .format(tzNow)
+    .split('-')
+    .map(Number);
+
+  const base = new Date(yyyy, mm - 1, dd);
+  let added = 0;
+  for (let i = 0; added < days; i++) {
     const d = new Date(base);
     d.setDate(base.getDate() + i);
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
+    if (closed.has(d.getDay())) continue;
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
     out.push({
-      iso: `${yyyy}-${mm}-${dd}`,
+      iso: `${y}-${m}-${day}`,
       dayName: i === 0 ? 'Today' : i === 1 ? 'Tmrw' : dayNames[d.getDay()],
       dayNum: d.getDate(),
       month: monthNames[d.getMonth()]
     });
+    added++;
   }
   return out;
 }
@@ -164,11 +186,6 @@ function switchTab(tabId) {
   });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
-  if (tabId === 'messages') {
-    store.markThreadRead('');
-    renderMessenger();
-    scrollChatBottom();
-  }
   if (tabId === 'studio') {
     renderAdminView();
   }
@@ -421,17 +438,7 @@ function renderServiceDetailModal() {
   });
   document.getElementById('detailAskChatBtn')?.addEventListener('click', () => {
     closeModal('styleDetailModal');
-    const msg = `Hi Nicole! I would like to ask about "${s.name}" (${ui.detailSize}, ${ui.detailLength} — ${formatPula(price)}).`;
-    store.sendMessage({
-      threadId: '',
-      sender: 'client',
-      senderName: 'Client',
-      text: msg,
-      image: s.image,
-      styleName: s.name
-    });
     switchTab('messages');
-    triggerAutoSalonAssistant(msg, s.name);
   });
 }
 
@@ -615,18 +622,32 @@ function getBookingCalculation() {
   return { style, basePrice, selectedAddOns, addOnsTotal, subtotal, discount, total };
 }
 
+function isSlotTaken(time) {
+  if (ui.slotTaken) return ui.slotTaken.has(time);
+  return store.isSlotBooked(ui.bookStylistId, ui.bookDate, time);
+}
+
 function ensureOpenTimeSlot() {
-  if (store.isSlotBooked(ui.bookStylistId, ui.bookDate, ui.bookTime)) {
-    const free = TIME_SLOTS.find((t) => !store.isSlotBooked(ui.bookStylistId, ui.bookDate, t));
+  if (isSlotTaken(ui.bookTime)) {
+    const free = TIME_SLOTS.find((t) => !isSlotTaken(t));
     if (free) ui.bookTime = free;
   }
 }
 
-function renderBookingView() {
+async function renderBookingView() {
   const styles = store.state.styles.filter((s) => s.active !== false);
   if (!styles.some((s) => s.id === ui.bookStyleId) && styles[0]) {
     ui.bookStyleId = styles[0].id;
   }
+  if (!ui.bookStylistId && STYLISTS[0]) ui.bookStylistId = STYLISTS[0].id;
+  const selectable = getUpcomingDates(14);
+  if (!ui.bookDate || !selectable.some((d) => d.iso === ui.bookDate)) {
+    ui.bookDate = selectable[0]?.iso || ui.bookDate;
+  }
+
+  // Authoritative slot availability from the server (server-as-truth).
+  const taken = await store.fetchAvailability(ui.bookStylistId, ui.bookDate);
+  ui.slotTaken = taken ? new Set(taken) : null;
   ensureOpenTimeSlot();
 
   const { style, basePrice, addOnsTotal, discount, total } = getBookingCalculation();
@@ -676,13 +697,16 @@ function renderBookingView() {
 
   const colSel = document.getElementById('bookColorSelect');
   if (colSel) {
+    const colWrap = colSel.closest('.field');
     colSel.innerHTML = HAIR_COLORS.map(
       (c) => `<option value="${c.id}" ${ui.bookColorId === c.id ? 'selected' : ''}>${esc(c.code)} — ${esc(c.name)}</option>`
     ).join('');
+    if (colWrap) colWrap.classList.toggle('hidden', HAIR_COLORS.length === 0);
   }
 
   const stylistGrid = document.getElementById('bookStylistGrid');
   if (stylistGrid) {
+    stylistGrid.classList.toggle('hidden', STYLISTS.length === 0);
     stylistGrid.innerHTML = STYLISTS.map(
       (st) => `
       <button type="button" class="braider-card ${ui.bookStylistId === st.id ? 'active' : ''}" data-bk-chair="${st.id}">
@@ -724,7 +748,7 @@ function renderBookingView() {
   const slotsGrid = document.getElementById('bookSlotsGrid');
   if (slotsGrid) {
     slotsGrid.innerHTML = TIME_SLOTS.map((t) => {
-      const taken = store.isSlotBooked(ui.bookStylistId, ui.bookDate, t);
+      const taken = isSlotTaken(t);
       const isSelected = !taken && ui.bookTime === t;
       return `
         <button type="button" class="slot-btn ${isSelected ? 'active' : ''}" data-bk-slot="${t}" ${taken ? 'disabled title="Already booked"' : ''}>
@@ -741,6 +765,7 @@ function renderBookingView() {
 
   const addonsList = document.getElementById('bookAddonsList');
   if (addonsList) {
+    addonsList.classList.toggle('hidden', ADD_ONS.length === 0);
     addonsList.innerHTML = ADD_ONS.map((a) => {
       const on = ui.bookAddOnIds.has(a.id);
       return `
@@ -769,9 +794,29 @@ function renderBookingView() {
       : '';
   }
 
+  // Determine the selected braider and whether any free slot remains.
+  const selectedStylist = STYLISTS.find((s) => s.id === ui.bookStylistId) || STYLISTS[0];
+  const hasFreeSlot = TIME_SLOTS.some((t) => !isSlotTaken(t));
+
+  const confirmBtn = document.getElementById('confirmBookingBtn');
+  if (confirmBtn) {
+    confirmBtn.disabled = !hasFreeSlot;
+    confirmBtn.textContent = hasFreeSlot ? 'Confirm Appointment' : 'No Times Available';
+  }
+
   const sumRows = document.getElementById('bookingSummaryRows');
   if (sumRows) {
+    const dateLabel = ui.bookDate
+      ? new Date(`${ui.bookDate}T00:00:00`).toLocaleDateString('en-GB', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        })
+      : '—';
     sumRows.innerHTML = `
+      <div class="sum-row"><span>Date</span><strong>${esc(dateLabel)}</strong></div>
+      <div class="sum-row"><span>Time</span><strong>${esc(ui.bookTime || '—')}</strong></div>
+      <div class="sum-row"><span>Braider</span><strong>${esc(selectedStylist ? selectedStylist.name : '—')}</strong></div>
       <div class="sum-row"><span>Service Price</span><strong>${formatPula(basePrice)}</strong></div>
       ${addOnsTotal ? `<div class="sum-row"><span>Selected Extras</span><strong>+${formatPula(addOnsTotal)}</strong></div>` : ''}
       ${discount ? `<div class="sum-row" style="color:var(--success)"><span>Discount (${esc(ui.appliedPromo.code)})</span><strong>-${formatPula(discount)}</strong></div>` : ''}
@@ -779,10 +824,10 @@ function renderBookingView() {
     `;
   }
 
-  renderClientBookingsLookup();
+  await renderClientBookingsLookup();
 }
 
-function renderClientBookingsLookup() {
+async function renderClientBookingsLookup() {
   const listEl = document.getElementById('clientBookingsList');
   const lookupInp = document.getElementById('lookupPhoneInput');
   if (!listEl) return;
@@ -801,10 +846,7 @@ function renderClientBookingsLookup() {
     return;
   }
 
-  const matches = store.state.bookings.filter(
-    (b) => normalizePhoneClient(b.clientPhone) === cleanLookup
-  );
-
+  const matches = await store.fetchClientBookings(cleanLookup);
   if (!matches.length) {
     listEl.innerHTML = `<p class="muted-text">No bookings found for "${esc(ui.lookupPhone)}".</p>`;
     return;
@@ -827,7 +869,7 @@ function renderClientBookingsLookup() {
           ${
             b.status !== 'Cancelled' && b.status !== 'Completed'
               ? `<button type="button" class="btn btn-danger-outline btn-sm" data-cancel-bk="${esc(b.id)}">Cancel</button>`
-              : `<button type="button" class="btn btn-secondary btn-sm" data-msg-booking="${esc(b.id)}">Message</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" data-msg-booking="${esc(b.id)}">Contact</button>`
           }
         </div>
       </div>`
@@ -836,26 +878,25 @@ function renderClientBookingsLookup() {
 
   listEl.querySelectorAll('[data-open-receipt]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const bk = store.state.bookings.find((x) => x.id === btn.dataset.openReceipt);
+      const bk = matches.find((x) => x.id === btn.dataset.openReceipt);
       if (bk) openReceiptModal(bk);
     });
   });
   listEl.querySelectorAll('[data-cancel-bk]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      await store.updateBookingStatus(btn.dataset.cancelBk, { status: 'Cancelled' });
-      showToast('Appointment cancelled & time slot released');
+      try {
+        await store.updateBookingStatus(btn.dataset.cancelBk, { status: 'Cancelled' }, cleanLookup);
+        showToast('Appointment cancelled & time slot released');
+        await renderClientBookingsLookup();
+        await renderBookingView();
+      } catch (err) {
+        showToast(err.message || 'Could not cancel the appointment');
+      }
     });
   });
   listEl.querySelectorAll('[data-msg-booking]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const bk = store.state.bookings.find((x) => x.id === btn.dataset.msgBooking);
-      if (!bk) return;
       switchTab('messages');
-      const input = document.getElementById('chatMessageInput');
-      if (input) {
-        input.value = `Hi Nicole! I have a question about my appointment ${bk.id} (${bk.styleName} on ${bk.date}).`;
-        input.focus();
-      }
     });
   });
 }
@@ -863,13 +904,6 @@ function renderClientBookingsLookup() {
 function openReceiptModal(bk) {
   const host = document.getElementById('bookingPassContent');
   if (!host) return;
-
-  const receiptText = `Hello Nicole Beauty Parlour! Confirming my appointment ${bk.id}:
-• Service: ${bk.styleName} (${bk.sizeLabel || 'Medium'}, ${bk.lengthLabel || 'Midback'})
-• Shade: ${bk.hairColor || '#1B'}
-• Braider: ${bk.stylistName}
-• Date & Time: ${bk.date} at ${bk.time}
-• Total: P${bk.total}`;
 
   host.innerHTML = `
     <h3 class="mb-12">Booking Confirmation</h3>
@@ -891,7 +925,7 @@ function openReceiptModal(bk) {
 
     <div class="form-row-2 mt-14">
       <button type="button" class="btn btn-primary full-width" id="receiptMessageBtn">
-        Message Salon in App
+        Contact Salon
       </button>
       <button type="button" class="btn btn-secondary full-width" id="closeReceiptDoneBtn">
         Done
@@ -905,76 +939,19 @@ function openReceiptModal(bk) {
   document.getElementById('receiptMessageBtn')?.addEventListener('click', () => {
     closeModal('bookingPassModal');
     switchTab('messages');
-    const input = document.getElementById('chatMessageInput');
-    if (input) {
-      input.value = receiptText;
-      input.focus();
-    }
   });
   openModal('bookingPassModal');
 }
 
-/* ================= VIEW 4: DIRECT SALON CHAT ================= */
-function scrollChatBottom() {
-  const el = document.getElementById('chatMessagesStream');
-  if (el) el.scrollTop = el.scrollHeight;
-}
-
-function triggerAutoSalonAssistant(userText, styleName = '') {
-  setTimeout(() => {
-    const reply = store.generateLocalSalonReply(userText, styleName);
-    store.sendMessage({
-      threadId: '',
-      sender: 'salon',
-      senderName: 'Nicole',
-      text: reply
-    });
-    scrollChatBottom();
-  }, 550);
-}
-
-function renderMessenger() {
-  const unlocked = store.isAdmin();
-  if (!unlocked) ui.senderMode = 'client';
-
-  document.getElementById('roleModeSwitchWrap')?.classList.toggle('hidden', !unlocked);
-  document.getElementById('chatOwnerModeTag')?.classList.toggle('hidden', ui.senderMode !== 'salon');
-  document.getElementById('modeClientBtn')?.classList.toggle('active', ui.senderMode === 'client');
-  document.getElementById('modeSalonBtn')?.classList.toggle('active', ui.senderMode === 'salon');
-
-  const input = document.getElementById('chatMessageInput');
-  if (input) {
-    input.placeholder =
-      ui.senderMode === 'salon'
-        ? 'Reply to client as Nicole Beauty Parlour...'
-        : 'Ask about prices, hair packs, or send a reference hairstyle photo...';
-  }
-
-  const thread =
-    store.state.threads.find((t) => t.id === '') || store.state.threads[0];
-  const stream = document.getElementById('chatMessagesStream');
-  if (stream && thread) {
-    stream.innerHTML = thread.messages
-      .map((m) => {
-        const fromClient = m.sender === 'client';
-        return `
-          <div class="msg-row ${fromClient ? 'from-client' : 'from-salon'}">
-            <div class="msg-bubble">
-              ${m.image ? `<img src="${esc(m.image)}" alt="Attachment" />` : ''}
-              <div>${esc(m.text)}</div>
-            </div>
-            <span class="msg-meta">${esc(m.senderName || (fromClient ? 'Client' : 'Nicole'))} • ${esc(m.timestamp || '')}</span>
-          </div>`;
-      })
-      .join('');
-  }
-
-  const unread = store.state.threads.reduce((sum, t) => sum + Number(t.unread || 0), 0);
+/* ================= VIEW 4: CONTACT THE SALON ================= */
+// The chat was replaced with a static contact panel (WhatsApp / Call). No
+// unread badge is shown since there is no in-app conversation.
+function renderContact() {
   ['navUnreadBadge', 'desktopUnreadBadge'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) {
-      el.textContent = String(unread);
-      el.classList.toggle('hidden', unread === 0);
+      el.textContent = '0';
+      el.classList.add('hidden');
     }
   });
 }
@@ -1007,7 +984,7 @@ function syncAdminAuthUi() {
   }
 }
 
-function renderAdminView() {
+async function renderAdminView() {
   syncAdminAuthUi();
   if (!store.isAdmin()) return;
 
@@ -1017,6 +994,9 @@ function renderAdminView() {
   document.querySelectorAll('.admin-pane').forEach((p) => {
     p.classList.toggle('hidden', p.id !== `admin-pane-${ui.adminPane}`);
   });
+
+  // Bookings are the server's responsibility — refresh from the server.
+  await store.fetchAdminBookings();
 
   const styles = store.state.styles;
   const promos = store.state.promotions;
@@ -1146,27 +1126,12 @@ function renderAdminView() {
                   .join('')}
               </select>
               <button type="button" class="btn btn-secondary btn-sm" data-admin-receipt="${esc(bk.id)}">Receipt</button>
-              <button type="button" class="btn btn-primary btn-sm" data-admin-msg="${esc(bk.id)}">Message</button>
             </div>
           </div>`;
           })
           .join('')
       : `<p class="muted-text">No bookings match your search.</p>`;
 
-    bkListEl.querySelectorAll('[data-admin-msg]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const bk = bookings.find((x) => x.id === btn.dataset.adminMsg);
-        if (!bk) return;
-        switchTab('messages');
-        ui.senderMode = 'salon';
-        renderMessenger();
-        const input = document.getElementById('chatMessageInput');
-        if (input) {
-          input.value = `Hello ${bk.clientName}, Nicole Beauty Parlour here regarding your booking ${bk.id} (${bk.styleName} on ${bk.date} at ${bk.time}).`;
-          input.focus();
-        }
-      });
-    });
     bkListEl.querySelectorAll('[data-status-sel]').forEach((sel) => {
       sel.addEventListener('change', async (e) => {
         await store.updateBookingStatus(sel.dataset.statusSel, { status: e.target.value });
@@ -1272,45 +1237,10 @@ function renderAdminView() {
               <strong style="display:block;">${esc(c.name)}</strong>
               <span class="muted-text">${esc(c.phone)} • ${c.visits} visit${c.visits === 1 ? '' : 's'} • Total: <strong>${formatPula(c.spent)}</strong></span>
             </div>
-            <div class="admin-row-actions">
-              <button type="button" class="btn btn-primary btn-sm" data-crm-msg="${idx}">Message</button>
-            </div>
           </div>`;
           })
           .join('')
       : `<p class="muted-text">Client profiles appear automatically as appointments are booked.</p>`;
-
-    crmEl.querySelectorAll('[data-crm-msg]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const c = clients[Number(btn.dataset.crmMsg)];
-        if (!c) return;
-        switchTab('messages');
-        ui.senderMode = 'salon';
-        renderMessenger();
-        const input = document.getElementById('chatMessageInput');
-        if (input) {
-          input.value = `Hello ${c.name}, Nicole Beauty Parlour here. How can we help you with your next appointment?`;
-          input.focus();
-        }
-      });
-    });
-  }
-
-  const inboxEl = document.getElementById('adminInboxSummary');
-  if (inboxEl) {
-    const thread = store.state.threads.find((t) => t.id === '') || store.state.threads[0];
-    const recentMsgs = (thread?.messages || []).slice(-4).reverse();
-    inboxEl.innerHTML = recentMsgs
-      .map(
-        (m) => `
-      <div class="admin-row">
-        <div>
-          <strong style="display:block;font-size:13px;">${esc(m.senderName || m.sender)} • ${esc(m.timestamp || '')}</strong>
-          <span class="muted-text">${esc((m.text || '').slice(0, 85))}</span>
-        </div>
-      </div>`
-      )
-      .join('');
   }
 
   // Pane 5: Promos & Flyer Studio
@@ -1543,13 +1473,13 @@ async function openFlyerModal(promo) {
   openModal('flyerModal');
 }
 
-function renderAll() {
+async function renderAll() {
   syncAdminAuthUi();
   renderServicesCatalog();
   renderPricesView();
-  renderBookingView();
-  renderMessenger();
-  renderAdminView();
+  await renderBookingView();
+  renderContact();
+  await renderAdminView();
 }
 
 /* ================= GLOBAL EVENTS ================= */
@@ -1642,15 +1572,15 @@ function bindEvents() {
       return;
     }
 
-    if (store.isSlotBooked(ui.bookStylistId, ui.bookDate, ui.bookTime)) {
+    // The server is authoritative: it validates the slot, recomputes the
+    // price and issues the booking id. We never send a client-computed total.
+    if (isSlotTaken(ui.bookTime)) {
       showToast('That time slot was just booked — please pick another available time');
       renderBookingView();
       return;
     }
 
-    const { style, selectedAddOns, subtotal, discount, total } = getBookingCalculation();
-    const sz = SIZE_OPTIONS.find((x) => x.id === ui.bookSize);
-    const ln = LENGTH_OPTIONS.find((x) => x.id === ui.bookLength);
+    const { style, selectedAddOns } = getBookingCalculation();
     const col = HAIR_COLORS.find((x) => x.id === ui.bookColorId) || HAIR_COLORS[0] || { code: '', name: '' };
     const stylist = STYLISTS.find((x) => x.id === ui.bookStylistId) || STYLISTS[0] || { id: ui.bookStylistId || '', name: 'Salon' };
 
@@ -1659,22 +1589,15 @@ function bindEvents() {
         clientName,
         clientPhone,
         styleId: style.id,
-        styleName: style.name,
-        styleImage: style.image,
         size: ui.bookSize,
-        sizeLabel: sz?.label || 'Medium',
         length: ui.bookLength,
-        lengthLabel: ln?.label || 'Midback',
         hairColor: `${col.code || ''} ${col.name || ''}`.trim(),
         stylistId: stylist.id,
         stylistName: stylist.name,
         date: ui.bookDate,
         time: ui.bookTime,
-        addOns: selectedAddOns.map((a) => a.name),
+        addOns: selectedAddOns.map((a) => ({ id: a.id, name: a.name, price: a.price })),
         promoCode: ui.appliedPromo?.code || '',
-        subtotal,
-        discount,
-        total,
         paymentMethod:
           document.getElementById('paymentMethodSelect')?.value || 'Orange Money',
         notes: document.getElementById('bookingNotesInput')?.value.trim() || ''
@@ -1683,7 +1606,7 @@ function bindEvents() {
       ui.lookupPhone = clientPhone;
       const lk = document.getElementById('lookupPhoneInput');
       if (lk) lk.value = clientPhone;
-      renderBookingView();
+      await renderBookingView();
       openReceiptModal(created);
     } catch (err) {
       showToast(err.message || 'Could not complete booking');
@@ -1691,80 +1614,10 @@ function bindEvents() {
   });
 
   // Client phone lookup
-  document.getElementById('lookupPhoneBtn')?.addEventListener('click', () => {
+  document.getElementById('lookupPhoneBtn')?.addEventListener('click', async () => {
     ui.lookupPhone = document.getElementById('lookupPhoneInput')?.value.trim() || '';
     if (ui.lookupPhone) store.saveClientPhone(ui.lookupPhone);
-    renderClientBookingsLookup();
-  });
-
-  // Direct Salon Chat
-  document.getElementById('modeClientBtn')?.addEventListener('click', () => {
-    ui.senderMode = 'client';
-    renderMessenger();
-  });
-  document.getElementById('modeSalonBtn')?.addEventListener('click', () => {
-    if (requireAdminAuth()) {
-      ui.senderMode = 'salon';
-      renderMessenger();
-    }
-  });
-
-  document.querySelectorAll('#chatQuickChips [data-quick-msg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const text = btn.dataset.quickMsg;
-      store.sendMessage({
-        threadId: '',
-        sender: 'client',
-        senderName: 'Client',
-        text
-      });
-      scrollChatBottom();
-      triggerAutoSalonAssistant(text);
-    });
-  });
-
-  document.getElementById('chatImageInput')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    ui.pendingChatAttachment = await compressImageFile(file, 840, 0.82);
-    const bar = document.getElementById('chatAttachmentBar');
-    if (bar) {
-      bar.classList.remove('hidden');
-      bar.innerHTML = `
-        <div style="display:flex;align-items:center;gap:10px;">
-          <img src="${ui.pendingChatAttachment}" alt="Photo" />
-          <span class="muted-text">Photo attached</span>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" id="removeChatPhotoBtn">Remove</button>
-      `;
-      document.getElementById('removeChatPhotoBtn')?.addEventListener('click', () => {
-        ui.pendingChatAttachment = null;
-        bar.classList.add('hidden');
-      });
-    }
-  });
-
-  document.getElementById('chatComposerForm')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const inp = document.getElementById('chatMessageInput');
-    const text = inp?.value.trim() || '';
-    if (!text && !ui.pendingChatAttachment) return;
-
-    const isClient = ui.senderMode === 'client';
-    store.sendMessage({
-      threadId: '',
-      sender: ui.senderMode,
-      senderName: isClient ? 'Client' : 'Nicole',
-      text: text || 'Sent a hairstyle reference photo',
-      image: ui.pendingChatAttachment
-    });
-
-    if (inp) inp.value = '';
-    ui.pendingChatAttachment = null;
-    document.getElementById('chatAttachmentBar')?.classList.add('hidden');
-    scrollChatBottom();
-
-    if (isClient) triggerAutoSalonAssistant(text);
+    await renderClientBookingsLookup();
   });
 
   // ================= ADMIN LOGIN & MANAGEMENT EVENTS =================
@@ -2028,21 +1881,7 @@ function bindEvents() {
   });
 
   document.getElementById('shareFlyerBtn')?.addEventListener('click', () => {
-    const p = ui.lastFlyerPromo;
     switchTab('messages');
-    const input = document.getElementById('chatMessageInput');
-    if (input) {
-      input.value = `${p?.title || 'Special Offer'} at Nicole Beauty Parlour! Use code ${p?.code || ''} to book your appointment.`;
-      input.focus();
-    }
-  });
-
-  // Jump to chat as Nicole
-  document.getElementById('adminJumpToSalonChatBtn')?.addEventListener('click', () => {
-    if (!requireAdminAuth()) return;
-    ui.senderMode = 'salon';
-    switchTab('messages');
-    renderMessenger();
   });
 
   // Change Admin Phone & Password

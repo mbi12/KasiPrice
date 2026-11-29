@@ -644,22 +644,33 @@ export async function createApp() {
   // The client cannot set the id, status, total, or force a price.
   app.post('/api/bookings', async (req, res) => {
     if (failIfNoStorage(res)) return;
-    const { clientName, clientPhone, styleId, size, length, hairColor, stylistId, stylistName, date, time, addOns, promoCode, paymentMethod, notes } =
+    const { clientName, clientPhone, styleId, size, length, hairColor, stylistId, stylistName, date, time, addOns, promoCode, paymentMethod, notes, status, total, subtotal, discount } =
       req.body || {};
+
+    // Only a valid admin token may supply a custom status or price. Client
+    // bookings always get a server-computed price and a "Confirmed" status.
+    const isAdmin = Boolean(authed(req));
 
     const cleanName = String(clientName || '').trim();
     const cleanPhone = normalizePhone(clientPhone || '');
     if (!cleanName || !cleanPhone) {
       return res.status(400).json({ error: 'Full name and phone number are required.' });
     }
-    if (!styleId || !size || !length || !date || !time) {
-      return res.status(400).json({ error: 'Style, size, length, date and time are required.' });
+    if (!styleId || !date || !time) {
+      return res.status(400).json({ error: 'Style, date and time are required.' });
     }
 
     const styles = await storage.listStyles();
     const style = styles.find((s) => s.id === styleId);
     if (!style || style.active === false) {
       return res.status(400).json({ error: 'Selected service is unavailable.' });
+    }
+
+    // Admin walk-ins may omit size/length; fall back to the style defaults.
+    const effSize = size || style.defaultSize || 'medium';
+    const effLength = length || style.defaultLength || 'midback';
+    if (!isAdmin && (!size || !length)) {
+      return res.status(400).json({ error: 'Style, size, length, date and time are required.' });
     }
 
     const matrix = await storage.getMatrix() || defaultMatrix();
@@ -669,7 +680,20 @@ export async function createApp() {
       return res.status(400).json({ error: 'Invalid or inactive promo code.' });
     }
 
-    const { subtotal, discount, total } = computePrice(style, { size, length, addOns, promo, matrix });
+    const computed = computePrice(style, { size: effSize, length: effLength, addOns, promo, matrix });
+
+    // Admin may set a custom total/status (e.g. walk-in). Clients cannot.
+    const allowedStatuses = ['Confirmed', 'In Chair', 'Completed', 'Cancelled'];
+    let finalStatus = 'Confirmed';
+    let finalSubtotal = computed.subtotal;
+    let finalDiscount = computed.discount;
+    let finalTotal = computed.total;
+    if (isAdmin) {
+      if (status && allowedStatuses.includes(status)) finalStatus = status;
+      if (Number.isFinite(Number(subtotal))) finalSubtotal = Number(subtotal);
+      if (Number.isFinite(Number(discount))) finalDiscount = Number(discount);
+      if (Number.isFinite(Number(total)) && Number(total) >= 0) finalTotal = Math.max(50, Number(total));
+    }
 
     const conflict = await storage.findBooking(stylistId, date, time);
     if (conflict) {
@@ -678,26 +702,28 @@ export async function createApp() {
 
     const booking = {
       id: `NBP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      status: 'Confirmed',
+      status: finalStatus,
       clientName: cleanName,
       clientPhone: cleanPhone,
       styleId: style.id,
       styleName: style.name,
       styleImage: style.image,
-      size,
-      sizeLabel: sizeLabelOf(size),
-      length,
-      lengthLabel: lengthLabelOf(length),
+      size: effSize,
+      sizeLabel: sizeLabelOf(effSize),
+      length: effLength,
+      lengthLabel: lengthLabelOf(effLength),
       hairColor: String(hairColor || '').trim(),
       stylistId: stylistId || '',
       stylistName: stylistName || '',
       date,
       time,
-      addOns: Array.isArray(addOns) ? addOns : [],
+      addOns: (Array.isArray(addOns) ? addOns : []).map((a) =>
+        typeof a === 'object' && a !== null ? String(a.name || '') : String(a || '')
+      ).filter(Boolean),
       promoCode: promo ? promo.code : '',
-      subtotal,
-      discount,
-      total,
+      subtotal: finalSubtotal,
+      discount: finalDiscount,
+      total: finalTotal,
       paymentMethod: String(paymentMethod || 'Orange Money'),
       notes: String(notes || '').trim(),
       createdAt: new Date().toISOString()
@@ -717,6 +743,21 @@ export async function createApp() {
       .filter((b) => normalizePhone(b.clientPhone) === cleanPhone)
       .map(publicBooking);
     res.json({ bookings: matches });
+  });
+
+  // Public slot availability (privacy-safe: only times, no client details).
+  app.get('/api/bookings/availability', async (req, res) => {
+    if (failIfNoStorage(res)) return;
+    const stylistId = String(req.query.stylistId || '');
+    const date = String(req.query.date || '');
+    if (!stylistId || !date) {
+      return res.status(400).json({ error: 'stylistId and date are required.' });
+    }
+    const bookings = await storage.listBookings();
+    const taken = bookings
+      .filter((b) => b.stylistId === stylistId && b.date === date && b.status !== 'Cancelled')
+      .map((b) => b.time);
+    res.json({ stylistId, date, taken });
   });
 
   // Admin: list all bookings.

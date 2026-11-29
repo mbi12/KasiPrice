@@ -34,7 +34,26 @@ export const LENGTH_OPTIONS = [
   { id: 'knee', label: 'Knee Length' },
 ];
 
-export const HAIR_COLORS = [];
+export const HAIR_COLORS = [
+  { id: '1b', code: '1B', name: 'Jet Black' },
+  { id: '27', code: '27', name: 'Light Blonde' },
+  { id: '1b27', code: '1B/27', name: 'Black-Blonde Mix' },
+  { id: '4', code: '4', name: 'Brown' },
+  { id: '1b4', code: '1B/4', name: 'Brown-Black Mix' },
+  { id: '30', code: '30', name: 'Auburn' },
+  { id: '613', code: '613', name: 'Platinum Blonde' },
+  { id: '2', code: '2', name: 'Dark Brown' }
+];
+
+// Salon operates in Gaborone, Botswana (UTC+2, no DST). Dates are computed in
+// this timezone so the booking calendar matches the salon's local day.
+export const SALON_TIMEZONE = 'Africa/Gaborone';
+
+// Day-of-week indices that the salon is closed (0 = Sunday). Edit to match the
+// salon's real weekly closing day(s).
+export const CLOSED_WEEKDAYS = [0];
+
+export const SALON_HOURS = '07:30–19:00';
 
 export const OFFICIAL_PRICE_MATRIX = {
   jumbo: { midback: 130, butt: 160, knee: 200 },
@@ -87,11 +106,31 @@ export const CATEGORIES = [
   'Cornrows'
 ];
 
-export const ADD_ONS = [];
+export const ADD_ONS = [
+  { id: 'extra-pack', name: 'Extra Hair Pack', tag: 'Extra length/volume', price: 50 },
+  { id: 'beads', name: 'Beads & Accessories', tag: 'Embellishment', price: 75 },
+  { id: 'hardread-finish', name: 'Hardread Finish', tag: 'Crisp edges', price: 50 }
+];
 
-export const STYLISTS = [];
+// Booking chairs. Names are neutral placeholders the owner can confirm/edit;
+// they are not personal data.
+export const STYLISTS = [
+  { id: 'chair-1', name: 'Braider 1', chair: 'Chair 1', avatar: '', rating: 5.0, specialty: 'Knotless • Box Braids' },
+  { id: 'chair-2', name: 'Braider 2', chair: 'Chair 2', avatar: '', rating: 5.0, specialty: 'Twists • Softdread' },
+  { id: 'chair-3', name: 'Braider 3', chair: 'Chair 3', avatar: '', rating: 5.0, specialty: 'Boho • Updos' }
+];
 
-export const TIME_SLOTS = [];
+// Start times within the salon's 07:30–19:00 operating hours.
+export const TIME_SLOTS = [
+  '07:30',
+  '09:00',
+  '10:30',
+  '12:00',
+  '13:30',
+  '15:00',
+  '16:30',
+  '18:00'
+];
 
 // Real salon hairstyles — prices come from the live size × length matrix
 // (calculateStylePrice). Photos are intentionally left empty; the owner adds
