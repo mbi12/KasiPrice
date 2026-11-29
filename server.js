@@ -681,6 +681,19 @@ export function createApp() {
   app.patch('/api/bookings/:id', (req, res) => {
     const booking = db.bookings.find((b) => b.id === req.params.id);
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    // Booking changes require a signed-in client (owner of the booking) or admin.
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const clientAuth = requireClientAuth(req);
+    const adminAuth = verifyAdminToken(token);
+    if (!clientAuth && !adminAuth) {
+      return res.status(401).json({ error: 'Please sign in to your account to manage this booking.' });
+    }
+    if (clientAuth && normalizePhone(clientAuth.phone) !== normalizePhone(booking.clientPhone || '')) {
+      return res.status(403).json({ error: 'You can only manage your own bookings.' });
+    }
+
     if (req.body.status) booking.status = req.body.status;
     if (req.body.date) booking.date = req.body.date;
     if (req.body.time) booking.time = req.body.time;

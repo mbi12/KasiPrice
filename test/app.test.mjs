@@ -168,10 +168,21 @@ test('REST API endpoints support styles, bookings, promotions & two-way messagin
     });
     assert.equal(conflictRes.status, 409);
 
+    // Booking changes require auth: no token → 401, owner token → 200
+    const noAuthRes = await fetch(`${base}/api/bookings/${createdBooking.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'Cancelled' })
+    });
+    assert.equal(noAuthRes.status, 401);
+
     // Mark deposit paid & cancel test booking so slot frees up cleanly
     const depRes = await fetch(`${base}/api/bookings/${createdBooking.id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regBody.token}`
+      },
       body: JSON.stringify({ depositPaid: true, status: 'Cancelled' })
     });
     assert.equal(depRes.status, 200);

@@ -219,6 +219,221 @@ function requireAdminAuth(callback) {
   return false;
 }
 
+/* ================= HEADER LIVE FEATURES ================= */
+// Real salon opening hours (minutes from midnight). Sunday = closed.
+// Mon–Fri 8:00am–6:00pm, Saturday 8:00am–5:00pm.
+const SALON_HOURS_MIN = {
+  1: [480, 1080],
+  2: [480, 1080],
+  3: [480, 1080],
+  4: [480, 1080],
+  5: [480, 1080],
+  6: [480, 1020]
+};
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function fmtClock(mins) {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const period = h < 12 ? 'am' : 'pm';
+  const h12 = h % 12 || 12;
+  return `${h12}${m === 0 ? ':00' : `:${String(m).padStart(2, '0')}`}${period}`;
+}
+
+function isoDate(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// "2:30pm" → 14 * 60 + 30
+function slotMinutes(time) {
+  const m = /^(\d{1,2})(?::(\d{2}))?(am|pm)$/i.exec(String(time || '').trim());
+  if (!m) return -1;
+  let h = parseInt(m[1], 10) % 12;
+  if (/pm/i.test(m[3])) h += 12;
+  return h * 60 + (m[2] ? parseInt(m[2], 10) : 0);
+}
+
+// Half-hourly bookable slots from opening to closing (last slot starts 30 min before close).
+function buildDaySlots(openMin, closeMin) {
+  const slots = [];
+  for (let t = openMin; t + 30 <= closeMin; t += 30) slots.push(fmtClock(t));
+  return slots;
+}
+
+function isTimeBooked(dateIso, time) {
+  return store.state.bookings.some(
+    (b) => b.status !== 'Cancelled' && b.date === dateIso && b.time === time
+  );
+}
+
+// Style name of the next booked appointment at/after the given slot (for context).
+function nextStyleAfter(dateIso, time) {
+  const t = slotMinutes(time);
+  const upcoming = store.state.bookings
+    .filter((b) => b.status !== 'Cancelled' && b.date === dateIso && slotMinutes(b.time) >= t)
+    .sort((a, b) => slotMinutes(a.time) - slotMinutes(b.time));
+  return upcoming.length ? upcoming[0].styleName : '';
+}
+
+// 1. Open/Closed status — computed from the real clock, never hardcoded.
+function salonStatusInfo(now) {
+  const hours = SALON_HOURS_MIN[now.getDay()];
+  const mins = now.getHours() * 60 + now.getMinutes();
+
+  if (!hours) {
+    // Sunday — next open is Monday 8:00am
+    return { open: false, text: `Closed • Opens Monday ${fmtClock(SALON_HOURS_MIN[1][0])}` };
+  }
+  if (mins >= hours[0] && mins < hours[1]) {
+    return { open: true, text: `Open Now • Closes ${fmtClock(hours[1])}` };
+  }
+  if (mins < hours[0]) {
+    return { open: false, text: `Closed • Opens ${fmtClock(hours[0])} today` };
+  }
+  // After close — find the next working day
+  for (let i = 1; i <= 7; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const h = SALON_HOURS_MIN[d.getDay()];
+    if (h) {
+      const when = i === 1 ? 'tomorrow' : DAY_NAMES[d.getDay()];
+      return { open: false, text: `Closed • Opens ${fmtClock(h[0])} ${when}` };
+    }
+  }
+  return { open: false, text: 'Closed' };
+}
+
+// 2. Next available booking slot (today, else the next working day).
+function computeNextSlot(now) {
+  const todayIso = isoDate(now);
+  const todayHours = SALON_HOURS_MIN[now.getDay()];
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  if (todayHours && nowMin < todayHours[1]) {
+    for (const t of buildDaySlots(todayHours[0], todayHours[1])) {
+      if (slotMinutes(t) > nowMin && !isTimeBooked(todayIso, t)) {
+        return { date: todayIso, time: t, when: 'today', styleName: nextStyleAfter(todayIso, t) };
+      }
+    }
+  }
+  for (let i = 1; i <= 7; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const h = SALON_HOURS_MIN[d.getDay()];
+    if (!h) continue;
+    const iso = isoDate(d);
+    for (const t of buildDaySlots(h[0], h[1])) {
+      if (!isTimeBooked(iso, t)) {
+        return {
+          date: iso,
+          time: t,
+          when: i === 1 ? 'Tomorrow' : DAY_NAMES[d.getDay()],
+          styleName: nextStyleAfter(iso, t)
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function renderHeaderStatus() {
+  const el = document.getElementById('headerOpenStatus');
+  if (!el) return;
+  const info = salonStatusInfo(new Date());
+  el.className = `header-open-status ${info.open ? 'is-open' : 'is-closed'}`;
+  el.innerHTML = `<span class="hdr-dot"></span>${esc(info.text)}`;
+}
+
+function renderHeaderNextSlot() {
+  const btn = document.getElementById('headerNextSlotBtn');
+  if (!btn) return;
+  const slot = computeNextSlot(new Date());
+  if (!slot) {
+    btn.classList.add('hidden');
+    btn.textContent = '';
+    return;
+  }
+  const stylePart = slot.styleName ? ` • ${esc(slot.styleName)}` : '';
+  btn.textContent =
+    slot.when === 'today'
+      ? `Next slot today: ${slot.time}${stylePart}`
+      : `Next slot: ${slot.when} ${slot.time}${stylePart}`;
+  btn.classList.remove('hidden');
+}
+
+// 4. My booking — shown only when the signed-in client has an upcoming appointment.
+function renderHeaderMyBooking() {
+  const wrap = document.getElementById('headerMyBooking');
+  if (!wrap) return;
+  if (!store.isClient()) {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+  const upcoming = store.state.bookings
+    .filter((b) => b.status !== 'Cancelled' && b.status !== 'Completed')
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  const next = upcoming[0];
+  if (!next) {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+  const dayName = DAY_NAMES[new Date(`${next.date}T00:00:00`).getDay()];
+  wrap.classList.remove('hidden');
+  wrap.innerHTML = `
+    <span class="hmb-text">Your booking: ${dayName} ${esc(next.time)} - ${esc(next.styleName)}</span>
+    <button type="button" class="header-mini-btn reschedule" data-hmb-reschedule="${esc(next.id)}">Reschedule</button>
+    <button type="button" class="header-mini-btn cancel" data-hmb-cancel="${esc(next.id)}">Cancel</button>
+  `;
+  wrap.querySelectorAll('[data-hmb-reschedule]').forEach((b) =>
+    b.addEventListener('click', () => switchTab('book'))
+  );
+  wrap.querySelectorAll('[data-hmb-cancel]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await store.updateBookingStatus(b.dataset.hmbCancel, { status: 'Cancelled' });
+      showToast('Appointment cancelled & time slot released');
+      renderHeaderMyBooking();
+      renderHeaderNextSlot();
+    })
+  );
+}
+
+async function loadHeaderMyBooking() {
+  if (!store.isClient()) {
+    renderHeaderMyBooking();
+    return;
+  }
+  const bookings = await store.fetchMyBookings();
+  bookings.forEach((b) => {
+    const i = store.state.bookings.findIndex((x) => x.id === b.id);
+    if (i >= 0) store.state.bookings[i] = b;
+    else store.state.bookings.push(b);
+  });
+  renderHeaderMyBooking();
+}
+
+function initHeaderFeatures() {
+  renderHeaderStatus();
+  renderHeaderNextSlot();
+  loadHeaderMyBooking();
+
+  document.getElementById('headerNextSlotBtn')?.addEventListener('click', () => {
+    switchTab('book');
+  });
+
+  // Auto-refresh from the phone's real clock
+  const tick = () => {
+    renderHeaderStatus();
+    renderHeaderNextSlot();
+  };
+  setInterval(tick, 30 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) tick();
+  });
+}
+
 /* ================= VIEW 1: SERVICES & DEALS ================= */
 function renderDealsStrip() {
   const wrap = document.getElementById('activeDealsWrap');
@@ -1831,6 +2046,8 @@ function bindEvents() {
       if (lk) lk.value = clientPhone;
       renderBookingView();
       openReceiptModal(created);
+      renderHeaderMyBooking();
+      renderHeaderNextSlot();
     } catch (err) {
       showToast(err.message || 'Could not complete booking');
     }
@@ -2323,9 +2540,10 @@ function afterClientSignIn() {
     const intent = ui.pendingBookIntent;
     ui.pendingBookIntent = null;
     jumpToBook(intent.styleId, intent.sizeId, intent.lengthId);
-    return;
+  } else {
+    switchTab('services');
   }
-  switchTab('services');
+  loadHeaderMyBooking();
 }
 
 /* ================= SCREEN RESOLUTION & ANIMATED LOGO STARTUP ENGINE ================= */
@@ -2419,6 +2637,7 @@ function init() {
   initViewportEngine();
   runAnimatedSplashScreen();
   bindEvents();
+  initHeaderFeatures();
   store.subscribe(() => renderAll());
   renderAll();
   store.syncFromServer();

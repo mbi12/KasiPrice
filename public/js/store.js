@@ -236,6 +236,8 @@ export class SalonStore {
     const headers = { 'Content-Type': 'application/json' };
     if (this.adminSession?.token) {
       headers.Authorization = `Bearer ${this.adminSession.token}`;
+    } else if (this.clientSession?.token) {
+      headers.Authorization = `Bearer ${this.clientSession.token}`;
     }
     return headers;
   }

@@ -22,8 +22,11 @@
   --warning-soft: rgba(245, 158, 11, 0.14);
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.14);
+  --gold: #e6c062;
+  --gold-hover: #f0cd7e;
+  --gold-soft: rgba(230, 192, 98, 0.14);
 
-  --topbar-h: clamp(54px, 7vw, 62px);
+  --topbar-h: clamp(78px, 9vw, 96px);
   --bottomnav-h: 60px;
   --gutter: clamp(12px, 3vw, 32px);
   --container-max: 1400px;
@@ -727,6 +730,205 @@ button {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+/* ================= HEADER LIVE FEATURES (status, next slot, actions) ================= */
+.header-brand-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.header-status-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.header-open-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.header-open-status .hdr-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.header-open-status.is-open {
+  color: var(--success);
+}
+
+.header-open-status.is-open .hdr-dot {
+  background: var(--success);
+}
+
+.header-open-status.is-closed {
+  color: #f87171;
+}
+
+.header-open-status.is-closed .hdr-dot {
+  background: #f87171;
+}
+
+.header-next-slot {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  border: 1px solid rgba(230, 192, 98, 0.3);
+  color: var(--gold);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+  transition: background 140ms ease;
+}
+
+.header-next-slot:hover {
+  background: rgba(230, 192, 98, 0.24);
+}
+
+.header-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #1a1206;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+  text-decoration: none;
+  transition: background 140ms ease, transform 140ms ease;
+}
+
+.header-icon-btn:hover {
+  background: var(--gold-hover);
+}
+
+.header-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.header-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.header-strip {
+  width: min(var(--container-max), 100%);
+  margin: 0 auto;
+  padding: 0 var(--gutter) 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.header-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.header-chip:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.header-chip svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.header-chip-action {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.header-my-booking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 8px 4px 12px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  border: 1px solid rgba(230, 192, 98, 0.35);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  margin-left: auto;
+}
+
+.header-my-booking .hmb-text {
+  white-space: nowrap;
+}
+
+.header-mini-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: filter 140ms ease;
+}
+
+.header-mini-btn:hover {
+  filter: brightness(1.12);
+}
+
+.header-mini-btn.reschedule {
+  background: var(--gold);
+  color: #1a1206;
+}
+
+.header-mini-btn.cancel {
+  background: transparent;
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+@media (max-width: 480px) {
+  .header-strip {
+    gap: 6px;
+  }
+  .header-my-booking {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .header-next-slot {
+    max-width: 100%;
+  }
 }
 
 /* ================= MAIN FLUID CONTAINER & VIEWS ================= */
