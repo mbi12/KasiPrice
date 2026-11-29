@@ -1,7 +1,7 @@
 # Audit 2026-11 — Final Report
 
 **Branch:** `fix/audit-2026-11` → **PR:** [#2](https://github.com/mbi12/KasiPrice/pull/2)
-**Base:** `c84e015` · **Commits:** 18 (audit phases + follow-up fixes + client login) · **Tests:** 22/22 pass
+**Base:** `c84e015` · **Commits:** 21 (audit phases + follow-up fixes + client login) · **Tests:** 23/23 pass
 **Live sites:** `https://nicole-beauty-parlour.vercel.app` · `https://kasiprice.vercel.app`
 
 Every issue from the audit (A1–F6) was confirmed present in Phase 0 recon and
@@ -56,20 +56,23 @@ and API fields preserved (changes additive only).
 | — | Splash every visit + fake "Syncing…" | Plays only on first (uncached) load via SW controller check; honest status copy | `5bd3144` |
 | — | Old browser data never deleted | Purges legacy `nicole_beauty_parlour_state_v4` (old client data) + `nbp_admin_offline_cred_v3` (old offline credential) on startup | `c940a96` |
 
-### Client login (phone + password)
+### Client login — Facebook-style (phone + password, own account)
 
 | ID | Issue | Fix | Commits |
 | --- | --- | --- | --- |
 | — | No client login | `nbp_clients` accounts (scrypt-hashed) in both storage drivers + migration SQL with RLS | `b3a9f1a` |
 | — | Clients need a way to log in | `POST /api/client/login` (phone + password only, rate-limited) + `GET /api/client/bookings` (token-gated) | `576f171` |
-| — | No way to create a client account | **Set password on first booking**: optional password field on booking; first booking with a password creates the account, later bookings verify it (403 on mismatch) | `576f171` |
+| — | No way to create a client account | **Sign-up**: `POST /api/client/register` (name + phone + password) creates the client's own account; duplicate phone → 409, short password → 400. Store `registerClient` | `a029cc3` |
+| — | Wants a Facebook-style login panel | Dedicated **Account** view with **Log In** / **Create Account** tabs (phone + password only), plus an **Account** entry in the desktop nav and mobile bottom tab | `4152e94` |
+| — | Each client to have her own account | Signed-in Account dashboard shows the client's profile (name + phone) and **her own appointments** (Receipt / Cancel / Contact + Sign Out) | `4152e94` |
+| — | Set password on first booking | Optional password field on booking; first booking with a password also creates the account, later bookings verify it (403 on mismatch) | `576f171` |
 | — | Admin button visible | Mobile "Admin" bottom-tab removed; owner still reaches the panel via `#admin` | `b44499b` |
-| — | Login requires only phone + password | Client login form has phone + password fields only; client session in store (`loginClient`, `fetchMyBookings`, `getAuthHeaders`) | `98360e2`, `b44499b` |
+| — | Login requires only phone + password | Login form has phone + password fields only; client session in store (`loginClient`, `registerClient`, `fetchMyBookings`, `getAuthHeaders`) | `98360e2`, `a029cc3` |
 | — | Privilege escalation (security) | `authed()` now requires the `owner` role, so client tokens are rejected on all admin routes | `576f171` |
 
 ## 2. Verified
 
-- `npm test` → **22/22 pass** (`test/data.test.mjs` + `test/api.test.mjs`), including tests for the 10-char password policy, the `calculateStylePrice` P0 fallback, and the client set-password/login/token-gated-bookings flow.
+- `npm test` → **23/23 pass** (`test/data.test.mjs` + `test/api.test.mjs`), including tests for the 10-char password policy, the `calculateStylePrice` P0 fallback, client registration/login, and token-gated client bookings.
 - `node scripts/verify-build.mjs` → "Verified 27 core files and 7 hairstyle photos."
 - `node --check` clean on all changed JS (`server.js`, `lib/auth.js`,
   `lib/storage.js`, `public/js/{app,data,store,flyer}.js`, `public/sw.js`,
