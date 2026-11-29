@@ -481,7 +481,15 @@ export async function createApp() {
     if (!newPhoneClean) {
       return res.status(400).json({ error: 'Please enter a valid phone number.' });
     }
-    const finalPass = newPassword && String(newPassword).length >= 6 ? String(newPassword) : String(currentPassword);
+    // A new password must be at least 10 characters; reject instead of
+    // silently falling back to the current one.
+    let finalPass = String(currentPassword);
+    if (newPassword) {
+      if (String(newPassword).length < 10) {
+        return res.status(400).json({ error: 'New password must be at least 10 characters.' });
+      }
+      finalPass = String(newPassword);
+    }
     await storage.setAdminHash(newPhoneClean, hashPassword(finalPass));
     const token = signAdminToken(newPhoneClean, TOKEN_SECRET);
     res.json({

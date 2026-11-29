@@ -447,6 +447,44 @@ test('uploads: /api/uploads fails closed when Supabase Storage is unconfigured',
   });
 });
 
+// ---------- credentials password policy ----------
+test('credentials: a new password must be at least 10 characters', async () => {
+  await withApp(async (base) => {
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'TestPass123' }
+    });
+    const { token } = await login.json();
+
+    // Too short -> rejected with 400 (no silent fallback to the old password).
+    const short = await jfetch(base, 'PATCH', '/api/admin/credentials', {
+      token,
+      body: { currentPassword: 'TestPass123', newPassword: 'short' }
+    });
+    assert.equal(short.status, 400);
+
+    // Valid length -> accepted, and the new password can log in.
+    const valid = 'LongEnoughPass1';
+    const ok = await jfetch(base, 'PATCH', '/api/admin/credentials', {
+      token,
+      body: { currentPassword: 'TestPass123', newPassword: valid }
+    });
+    assert.equal(ok.status, 200);
+
+    const relogin = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: valid }
+    });
+    assert.equal(relogin.status, 200);
+
+    // Restore the original password so other tests are unaffected.
+    const restoredToken = (await relogin.json()).token;
+    const restore = await jfetch(base, 'PATCH', '/api/admin/credentials', {
+      token: restoredToken,
+      body: { currentPassword: valid, newPassword: 'TestPass123' }
+    });
+    assert.equal(restore.status, 200);
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {
