@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nicole-beauty-parlour-v8';
+const CACHE_NAME = 'nicole-beauty-parlour-v9';
 const CORE_ASSETS = [
   '/',
   '/index.html',
