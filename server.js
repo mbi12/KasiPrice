@@ -24,6 +24,26 @@ const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Nicole2026';
 const TOKEN_SECRET =
   process.env.ADMIN_TOKEN_SECRET || 'nbp-couture-hmac-secret-26772517904-v2';
 
+// Default salon settings — the owner can change all of these in the app's
+// Settings section. Hours use 24h "HH:MM" strings; day 0 (Sunday) is closed.
+const DEFAULT_SETTINGS = {
+  name: 'Nicole Beauty Parlour',
+  phone: '72517904',
+  whatsapp: '72517904',
+  address: 'Serowe, Botswana',
+  hours: {
+    1: { open: '08:00', close: '18:00' },
+    2: { open: '08:00', close: '18:00' },
+    3: { open: '08:00', close: '18:00' },
+    4: { open: '08:00', close: '18:00' },
+    5: { open: '08:00', close: '18:00' },
+    6: { open: '08:00', close: '17:00' },
+    0: { closed: true }
+  }
+};
+
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export function normalizePhone(raw = '') {
   const digits = String(raw).replace(/\D/g, '');
   if (digits.startsWith('267') && digits.length > 8) {
@@ -123,7 +143,8 @@ function createInitialDb() {
     promotions: structuredClone(INITIAL_PROMOTIONS),
     bookings: structuredClone(INITIAL_BOOKINGS),
     threads: structuredClone(INITIAL_THREADS),
-    clients: []
+    clients: [],
+    settings: structuredClone(DEFAULT_SETTINGS)
   };
 }
 
@@ -140,6 +161,9 @@ function loadDb() {
         }
         if (!Array.isArray(parsed.clients)) {
           parsed.clients = [];
+        }
+        if (!parsed.settings || typeof parsed.settings !== 'object') {
+          parsed.settings = structuredClone(DEFAULT_SETTINGS);
         }
         return parsed;
       }
@@ -197,7 +221,8 @@ function publicStatePayload() {
     styles: db.styles,
     promotions: db.promotions,
     bookings: db.bookings,
-    threads: db.threads
+    threads: db.threads,
+    settings: db.settings
   };
 }
 
@@ -449,6 +474,70 @@ export function createApp() {
     db.matrix = clean;
     saveDb();
     res.json({ ok: true, matrix: db.matrix });
+  });
+
+  /* ================= SALON SETTINGS ================= */
+  app.get('/api/settings', (_req, res) => {
+    res.json({ ok: true, settings: db.settings });
+  });
+
+  app.patch('/api/settings', (req, res) => {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const decoded = verifyAdminToken(token);
+    if (!decoded) {
+      return res.status(401).json({ error: 'Admin authentication required.' });
+    }
+
+    const body = req.body || {};
+    const next = structuredClone(db.settings);
+
+    if (body.name !== undefined) {
+      const name = String(body.name).trim();
+      if (!name) return res.status(400).json({ error: 'Salon name cannot be empty.' });
+      next.name = name.slice(0, 80);
+    }
+    if (body.phone !== undefined) {
+      const phone = normalizePhone(body.phone);
+      if (phone.length < 7) return res.status(400).json({ error: 'Phone number is too short.' });
+      next.phone = phone;
+    }
+    if (body.whatsapp !== undefined) {
+      const wa = normalizePhone(body.whatsapp);
+      if (wa.length < 7) return res.status(400).json({ error: 'WhatsApp number is too short.' });
+      next.whatsapp = wa;
+    }
+    if (body.address !== undefined) {
+      const address = String(body.address).trim();
+      if (!address) return res.status(400).json({ error: 'Address cannot be empty.' });
+      next.address = address.slice(0, 120);
+    }
+    if (body.hours !== undefined) {
+      if (!body.hours || typeof body.hours !== 'object') {
+        return res.status(400).json({ error: 'Hours object is required.' });
+      }
+      for (let d = 0; d <= 6; d++) {
+        const day = body.hours[d];
+        if (day === undefined) continue;
+        if (day && day.closed) {
+          next.hours[d] = { closed: true };
+          continue;
+        }
+        const open = String(day?.open || '');
+        const close = String(day?.close || '');
+        if (!HM_RE.test(open) || !HM_RE.test(close)) {
+          return res.status(400).json({ error: `Invalid opening hours for day ${d}.` });
+        }
+        if (open >= close) {
+          return res.status(400).json({ error: `Closing time must be after opening time for day ${d}.` });
+        }
+        next.hours[d] = { open, close };
+      }
+    }
+
+    db.settings = next;
+    saveDb();
+    res.json({ ok: true, settings: db.settings });
   });
 
   app.get('/api/state', (_req, res) => {

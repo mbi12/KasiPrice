@@ -197,6 +197,9 @@ function switchTab(tabId) {
   if (tabId === 'account') {
     renderAccountView();
   }
+  if (tabId === 'settings') {
+    renderSettingsView();
+  }
 }
 
 function openModal(id) {
@@ -222,6 +225,8 @@ function requireAdminAuth(callback) {
 /* ================= HEADER LIVE FEATURES ================= */
 // Real salon opening hours (minutes from midnight). Sunday = closed.
 // Mon–Fri 8:00am–6:00pm, Saturday 8:00am–5:00pm.
+// These are the fallback defaults — the Settings section can override them
+// at runtime via store.state.settings.hours ("HH:MM" strings per day).
 const SALON_HOURS_MIN = {
   1: [480, 1080],
   2: [480, 1080],
@@ -231,6 +236,44 @@ const SALON_HOURS_MIN = {
   6: [480, 1020]
 };
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// Convert the settings hours object ("08:00"/"18:00" per day) into the
+// minutes-from-midnight map the status logic uses. Falls back to defaults.
+function getSalonHoursMin() {
+  const s = store.state.settings?.hours;
+  if (!s || typeof s !== 'object') return SALON_HOURS_MIN;
+  const out = {};
+  for (let d = 0; d <= 6; d++) {
+    const day = s[d];
+    if (!day || day.closed) continue;
+    const open = String(day.open || '');
+    const close = String(day.close || '');
+    const om = /^(\d{1,2}):(\d{2})$/.exec(open);
+    const cm = /^(\d{1,2}):(\d{2})$/.exec(close);
+    if (!om || !cm) continue;
+    const openMin = parseInt(om[1], 10) * 60 + parseInt(om[2], 10);
+    const closeMin = parseInt(cm[1], 10) * 60 + parseInt(cm[2], 10);
+    if (closeMin > openMin) out[d] = [openMin, closeMin];
+  }
+  return Object.keys(out).length ? out : SALON_HOURS_MIN;
+}
+
+// Keep the header Call / WhatsApp / Directions links in sync with settings.
+function syncHeaderContactLinks() {
+  const s = store.state.settings || {};
+  const phone = String(s.phone || '72517904').replace(/\D/g, '');
+  const wa = String(s.whatsapp || phone).replace(/\D/g, '');
+  const call = document.getElementById('headerCallBtn');
+  if (call) call.href = `tel:+267${phone}`;
+  const waBtn = document.getElementById('headerWhatsappBtn');
+  if (waBtn) {
+    waBtn.href = `https://wa.me/267${wa}?text=${encodeURIComponent('Hi Nicole Beauty Parlour')}`;
+  }
+  const chip = document.getElementById('headerDirectionsChip');
+  if (chip && s.address) {
+    chip.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(s.address)}`;
+  }
+}
 
 function fmtClock(mins) {
   const h = Math.floor(mins / 60);
@@ -280,12 +323,13 @@ function nextStyleAfter(dateIso, time) {
 
 // 1. Open/Closed status — computed from the real clock, never hardcoded.
 function salonStatusInfo(now) {
-  const hours = SALON_HOURS_MIN[now.getDay()];
+  const HOURS = getSalonHoursMin();
+  const hours = HOURS[now.getDay()];
   const mins = now.getHours() * 60 + now.getMinutes();
 
   if (!hours) {
-    // Sunday — next open is Monday 8:00am
-    return { open: false, text: `Closed • Opens Monday ${fmtClock(SALON_HOURS_MIN[1][0])}` };
+    // Sunday (or a day set to closed) — next open is Monday 8:00am
+    return { open: false, text: `Closed • Opens Monday ${fmtClock(HOURS[1][0])}` };
   }
   if (mins >= hours[0] && mins < hours[1]) {
     return { open: true, text: `Open Now • Closes ${fmtClock(hours[1])}` };
@@ -296,7 +340,7 @@ function salonStatusInfo(now) {
   // After close — find the next working day
   for (let i = 1; i <= 7; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-    const h = SALON_HOURS_MIN[d.getDay()];
+    const h = HOURS[d.getDay()];
     if (h) {
       const when = i === 1 ? 'tomorrow' : DAY_NAMES[d.getDay()];
       return { open: false, text: `Closed • Opens ${fmtClock(h[0])} ${when}` };
@@ -307,8 +351,9 @@ function salonStatusInfo(now) {
 
 // 2. Next available booking slot (today, else the next working day).
 function computeNextSlot(now) {
+  const HOURS = getSalonHoursMin();
   const todayIso = isoDate(now);
-  const todayHours = SALON_HOURS_MIN[now.getDay()];
+  const todayHours = HOURS[now.getDay()];
   const nowMin = now.getHours() * 60 + now.getMinutes();
 
   if (todayHours && nowMin < todayHours[1]) {
@@ -320,7 +365,7 @@ function computeNextSlot(now) {
   }
   for (let i = 1; i <= 7; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-    const h = SALON_HOURS_MIN[d.getDay()];
+    const h = HOURS[d.getDay()];
     if (!h) continue;
     const iso = isoDate(d);
     for (const t of buildDaySlots(h[0], h[1])) {
@@ -415,6 +460,7 @@ async function loadHeaderMyBooking() {
 }
 
 function initHeaderFeatures() {
+  syncHeaderContactLinks();
   renderHeaderStatus();
   renderHeaderNextSlot();
   loadHeaderMyBooking();
@@ -432,6 +478,175 @@ function initHeaderFeatures() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) tick();
   });
+}
+
+/* ================= VIEW: SETTINGS ================= */
+function settingsHoursRows() {
+  const s = store.state.settings?.hours || {};
+  const rows = [];
+  for (let d = 0; d <= 6; d++) {
+    const day = s[d] || {};
+    rows.push({
+      day: d,
+      name: DAY_NAMES[d],
+      closed: Boolean(day.closed),
+      open: day.open || '08:00',
+      close: day.close || '18:00'
+    });
+  }
+  return rows;
+}
+
+function renderSettingsHoursGrid() {
+  const grid = document.getElementById('settingsHoursGrid');
+  if (!grid) return;
+  grid.innerHTML = settingsHoursRows()
+    .map(
+      (r) => `
+      <div class="settings-hour-row">
+        <span class="settings-hour-day">${esc(r.name)}</span>
+        <label class="settings-hour-check">
+          <input type="checkbox" data-set-closed="${r.day}" ${r.closed ? 'checked' : ''} />
+          <span>Closed</span>
+        </label>
+        <div class="settings-hour-times">
+          <input
+            type="time"
+            class="input-text input-sm"
+            data-set-open="${r.day}"
+            value="${esc(r.open)}"
+            ${r.closed ? 'disabled' : ''}
+          />
+          <span class="settings-hour-dash">–</span>
+          <input
+            type="time"
+            class="input-text input-sm"
+            data-set-close="${r.day}"
+            value="${esc(r.close)}"
+            ${r.closed ? 'disabled' : ''}
+          />
+        </div>
+      </div>`
+    )
+    .join('');
+
+  // Toggling "Closed" disables the time inputs for that day.
+  grid.querySelectorAll('[data-set-closed]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const d = cb.dataset.setClosed;
+      grid.querySelectorAll(`[data-set-open="${d}"], [data-set-close="${d}"]`).forEach((inp) => {
+        inp.disabled = cb.checked;
+      });
+    });
+  });
+}
+
+function renderSettingsAccountBody() {
+  const body = document.getElementById('settingsAccountBody');
+  if (!body) return;
+  if (store.isAdmin()) {
+    const a = store.adminSession?.admin || {};
+    body.innerHTML = `
+      <div class="settings-account-line">
+        <span class="muted-text">Owner account</span>
+        <strong>${esc(a.name || 'Owner')} • +267 ${esc(a.phone || '')}</strong>
+      </div>
+      <div class="settings-account-line">
+        <span class="muted-text">Admin access</span>
+        <span>Hidden <code>#admin</code> route — no visible admin button.</span>
+      </div>`;
+    return;
+  }
+  if (store.isClient()) {
+    const c = store.clientSession?.client || {};
+    body.innerHTML = `
+      <div class="settings-account-line">
+        <span class="muted-text">Client account</span>
+        <strong>${esc(c.name || 'Client')} • +267 ${esc(c.phone || '')}</strong>
+      </div>
+      <div class="settings-account-line">
+        <span class="muted-text">Bookings</span>
+        <span>Your appointments appear in the header and the Account section.</span>
+      </div>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="settings-account-line">
+      <span class="muted-text">Not signed in</span>
+      <span>Create an account or sign in to manage your bookings.</span>
+    </div>`;
+}
+
+function populateSettingsForm() {
+  const s = store.state.settings || {};
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val ?? '';
+  };
+  setVal('setSalonNameInput', s.name);
+  setVal('setSalonPhoneInput', s.phone);
+  setVal('setSalonWhatsAppInput', s.whatsapp);
+  setVal('setSalonAddressInput', s.address);
+}
+
+function updateSettingsEditMode() {
+  const editable = store.isAdmin();
+  document.querySelectorAll('#view-settings input, #view-settings select').forEach((el) => {
+    el.disabled = !editable;
+  });
+  const badge = document.getElementById('settingsEditBadge');
+  if (badge) badge.classList.toggle('hidden', !editable);
+  const saveBtn = document.getElementById('settingsSaveBtn');
+  if (saveBtn) saveBtn.disabled = !editable;
+}
+
+function renderSettingsView() {
+  populateSettingsForm();
+  renderSettingsHoursGrid();
+  renderSettingsAccountBody();
+  updateSettingsEditMode();
+}
+
+async function saveSettingsFromForm() {
+  const msg = document.getElementById('settingsFeedbackMsg');
+  const phone = String(document.getElementById('setSalonPhoneInput')?.value || '').replace(/\D/g, '');
+  const whatsapp = String(document.getElementById('setSalonWhatsAppInput')?.value || '').replace(/\D/g, '');
+
+  const hours = {};
+  document.querySelectorAll('#settingsHoursGrid [data-set-closed]').forEach((cb) => {
+    const d = Number(cb.dataset.setClosed);
+    if (cb.checked) {
+      hours[d] = { closed: true };
+      return;
+    }
+    const open = document.querySelector(`#settingsHoursGrid [data-set-open="${d}"]`)?.value || '';
+    const close = document.querySelector(`#settingsHoursGrid [data-set-close="${d}"]`)?.value || '';
+    hours[d] = { open, close };
+  });
+
+  const patch = {
+    name: document.getElementById('setSalonNameInput')?.value || '',
+    phone,
+    whatsapp,
+    address: document.getElementById('setSalonAddressInput')?.value || '',
+    hours
+  };
+
+  const result = await store.saveSettings(patch);
+  if (msg) {
+    msg.textContent = result.ok
+      ? 'Settings saved — the header, call and WhatsApp buttons updated instantly.'
+      : result.error;
+    msg.classList.toggle('feedback-ok', result.ok);
+    msg.classList.toggle('feedback-error', !result.ok);
+  }
+  if (result.ok) {
+    showToast('Salon settings saved');
+    syncHeaderContactLinks();
+    renderHeaderStatus();
+    renderHeaderNextSlot();
+    renderSettingsView();
+  }
 }
 
 /* ================= VIEW 1: SERVICES & DEALS ================= */
@@ -1817,6 +2032,7 @@ function renderAll() {
   renderMessenger();
   renderAdminView();
   renderAccountView();
+  renderSettingsView();
 }
 
 /* ================= VIEW: CLIENT ACCOUNT ================= */
@@ -1925,6 +2141,11 @@ function bindEvents() {
   });
   document.querySelectorAll('[data-goto-tab]').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.gotoTab));
+  });
+
+  // Settings save
+  document.getElementById('settingsSaveBtn')?.addEventListener('click', () => {
+    saveSettingsFromForm();
   });
 
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {

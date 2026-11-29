@@ -131,14 +131,15 @@
               Messages
               <span id="desktopUnreadBadge" class="count-pill hidden">0</span>
             </button>
+            <button type="button" class="nav-link" data-tab="settings">Settings</button>
           </nav>
 
           <div class="topbar-actions">
-            <a class="header-action-btn header-call-btn" href="tel:+26772517904" aria-label="Call the salon on +267 72 517 904">
+            <a class="header-action-btn header-call-btn" id="headerCallBtn" href="tel:+26772517904" aria-label="Call the salon on +267 72 517 904">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1C10.6 21 3 13.4 3 4c0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
               <span>Call</span>
             </a>
-            <a class="header-action-btn header-whatsapp-btn" href="https://wa.me/26772517904?text=Hi%20Nicole%20Beauty%20Parlour" target="_blank" rel="noopener" aria-label="Message the salon on WhatsApp">
+            <a class="header-action-btn header-whatsapp-btn" id="headerWhatsappBtn" href="https://wa.me/26772517904?text=Hi%20Nicole%20Beauty%20Parlour" target="_blank" rel="noopener" aria-label="Message the salon on WhatsApp">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#25D366" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.862 9.862 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>
               <span>WhatsApp</span>
             </a>
@@ -146,7 +147,7 @@
         </div>
 
         <div class="header-strip">
-          <a class="header-chip" href="https://www.google.com/maps/dir/?api=1&destination=Serowe%2C+Botswana" target="_blank" rel="noopener">
+          <a class="header-chip" id="headerDirectionsChip" href="https://www.google.com/maps/dir/?api=1&destination=Serowe%2C+Botswana" target="_blank" rel="noopener">
             <svg viewBox="0 0 22 22" fill="none"><path d="M11 2.2c-3.1 0-5.6 2.4-5.6 5.4 0 4 5.6 9.1 5.6 9.1s5.6-5.1 5.6-9.1c0-3-2.5-5.4-5.6-5.4Z" stroke="currentColor" stroke-width="1.7"/><circle cx="11" cy="7.6" r="2" stroke="currentColor" stroke-width="1.7"/></svg>
             <span>Serowe</span>
             <span class="header-chip-action">Get Directions</span>
@@ -451,6 +452,94 @@
               </div>
               <div id="acctBookingsList" class="admin-list"></div>
             </div>
+          </div>
+        </section>
+
+        <!-- ==================== VIEW: SETTINGS ==================== -->
+        <section id="view-settings" class="view" aria-label="App Settings">
+          <div class="page-head">
+            <div>
+              <h2>Settings</h2>
+              <p class="muted-text">
+                Salon details and opening hours. The owner can edit these — changes apply instantly to the
+                top header, call and WhatsApp buttons, and booking slots.
+              </p>
+            </div>
+          </div>
+
+          <div class="admin-two-col">
+            <!-- SALON INFORMATION -->
+            <div class="card">
+              <div class="card-head">
+                <h3>Salon Information</h3>
+                <span id="settingsEditBadge" class="status-pill hidden">Owner Edit Mode</span>
+              </div>
+              <form id="settingsSalonForm" class="form-stack" autocomplete="off">
+                <div class="field">
+                  <label for="setSalonNameInput">Salon Name</label>
+                  <input type="text" id="setSalonNameInput" class="input-text" placeholder="Nicole Beauty Parlour" />
+                </div>
+                <div class="field">
+                  <label for="setSalonPhoneInput">Phone Number</label>
+                  <div class="phone-input-wrap">
+                    <span class="dial-prefix">+267</span>
+                    <input
+                      type="tel"
+                      id="setSalonPhoneInput"
+                      class="input-text"
+                      inputmode="tel"
+                      placeholder="72 517 904"
+                    />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="setSalonWhatsAppInput">WhatsApp Number</label>
+                  <div class="phone-input-wrap">
+                    <span class="dial-prefix">+267</span>
+                    <input
+                      type="tel"
+                      id="setSalonWhatsAppInput"
+                      class="input-text"
+                      inputmode="tel"
+                      placeholder="72 517 904"
+                    />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="setSalonAddressInput">Address / Location</label>
+                  <input type="text" id="setSalonAddressInput" class="input-text" placeholder="Serowe, Botswana" />
+                </div>
+              </form>
+            </div>
+
+            <!-- OPENING HOURS -->
+            <div class="card">
+              <div class="card-head">
+                <h3>Opening Hours</h3>
+              </div>
+              <form id="settingsHoursForm" class="form-stack" autocomplete="off">
+                <div id="settingsHoursGrid" class="settings-hours-grid"></div>
+                <p class="muted-text settings-hours-note">
+                  Times are in 24-hour format. Leave a day closed to keep it closed.
+                </p>
+              </form>
+            </div>
+          </div>
+
+          <!-- ACCOUNT & SECURITY -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-head">
+              <h3>Account</h3>
+            </div>
+            <div id="settingsAccountBody" class="settings-account-body"></div>
+          </div>
+
+          <!-- SAVE BAR -->
+          <div class="settings-save-bar">
+            <p id="settingsFeedbackMsg" class="feedback-line"></p>
+            <button type="button" class="btn btn-primary" id="settingsSaveBtn">
+              Save Settings
+            </button>
           </div>
         </section>
 
@@ -1010,6 +1099,11 @@
             <span id="navUnreadBadge" class="badge-dot hidden">0</span>
           </div>
           <span>Messages</span>
+        </button>
+
+        <button type="button" class="bottom-tab" data-tab="settings">
+          <svg viewBox="0 0 22 22" fill="none"><circle cx="11" cy="11" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M11 2.5v2M11 17.5v2M2.5 11h2M17.5 11h2M5 5l1.4 1.4M15.6 15.6L17 17M17 5l-1.4 1.4M6.4 15.6L5 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span>Settings</span>
         </button>
       </nav>
     </div>

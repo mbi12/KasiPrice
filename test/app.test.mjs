@@ -390,3 +390,100 @@ test('Admin Phone + Password authentication, session token, style editing & cred
     server.close();
   }
 });
+
+test('Salon settings: public read, owner-only write, hours validation', async () => {
+  const app = createApp();
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Public read returns default salon settings
+    const getRes = await fetch(`${base}/api/settings`);
+    assert.equal(getRes.status, 200);
+    const getBody = await getRes.json();
+    assert.equal(getBody.settings.name, 'Nicole Beauty Parlour');
+    assert.equal(getBody.settings.phone, '72517904');
+    assert.ok(getBody.settings.hours[1].open);
+    assert.equal(getBody.settings.hours[0].closed, true); // Sunday closed
+
+    // 2. Write without admin token → 401
+    const noAuth = await fetch(`${base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Hacker Salon' })
+    });
+    assert.equal(noAuth.status, 401);
+
+    // 3. Owner token → 200 and values persist
+    const loginRes = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+267 72 517 904', password: 'Nicole2026' })
+    });
+    assert.equal(loginRes.status, 200);
+    const { token } = await loginRes.json();
+
+    const patchRes = await fetch(`${base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        name: 'Nicole Beauty Parlour Serowe',
+        phone: '+267 71 999 888',
+        address: 'Serowe Village, Botswana'
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patchBody = await patchRes.json();
+    assert.equal(patchBody.settings.name, 'Nicole Beauty Parlour Serowe');
+    assert.equal(patchBody.settings.phone, '71999888');
+    assert.equal(patchBody.settings.address, 'Serowe Village, Botswana');
+
+    // 4. Re-read reflects the update
+    const reread = await (await fetch(`${base}/api/settings`)).json();
+    assert.equal(reread.settings.name, 'Nicole Beauty Parlour Serowe');
+
+    // 5. Invalid hours → 400 (close before open)
+    const badHours = await fetch(`${base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ hours: { 1: { open: '18:00', close: '09:00' } } })
+    });
+    assert.equal(badHours.status, 400);
+
+    // 6. Valid hours update → 200, Sunday stays closed
+    const goodHours = await fetch(`${base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        hours: {
+          1: { open: '09:00', close: '19:00' },
+          0: { closed: true }
+        }
+      })
+    });
+    assert.equal(goodHours.status, 200);
+    const hoursBody = await goodHours.json();
+    assert.equal(hoursBody.settings.hours[1].open, '09:00');
+    assert.equal(hoursBody.settings.hours[1].close, '19:00');
+    assert.equal(hoursBody.settings.hours[0].closed, true);
+
+    // Restore defaults so other tests are unaffected
+    await fetch(`${base}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        name: 'Nicole Beauty Parlour',
+        phone: '72517904',
+        address: 'Serowe, Botswana',
+        hours: {
+          1: { open: '08:00', close: '18:00' },
+          0: { closed: true }
+        }
+      })
+    });
+  } finally {
+    server.close();
+  }
+});

@@ -1897,6 +1897,117 @@ button {
   color: var(--accent);
 }
 
+/* ================= SETTINGS VIEW ================= */
+.settings-hours-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-hour-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.settings-hour-day {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  width: 76px;
+  flex-shrink: 0;
+}
+
+.settings-hour-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.settings-hour-times {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.settings-hour-dash {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.settings-hours-note {
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
+.settings-account-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-account-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.settings-account-line .muted-text {
+  width: 110px;
+  flex-shrink: 0;
+}
+
+.settings-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.settings-save-bar .feedback-line {
+  margin-top: 0;
+  margin-right: auto;
+}
+
+.feedback-ok {
+  color: #34d399 !important;
+}
+
+.feedback-error {
+  color: #f87171 !important;
+}
+
+@media (max-width: 480px) {
+  .settings-hour-row {
+    flex-wrap: wrap;
+  }
+  .settings-hour-times {
+    margin-left: 0;
+    width: 100%;
+  }
+  .settings-account-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .settings-account-line .muted-text {
+    width: auto;
+  }
+}
+
 .checkout-summary {
   padding: 14px;
   border-radius: var(--radius-md);

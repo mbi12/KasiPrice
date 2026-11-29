@@ -50,7 +50,8 @@ function getDefaultState() {
     promotions: clone(INITIAL_PROMOTIONS),
     bookings: clone(INITIAL_BOOKINGS),
     threads: clone(INITIAL_THREADS),
-    notifications: []
+    notifications: [],
+    settings: null
   };
 }
 
@@ -488,6 +489,9 @@ export class SalonStore {
       if (!this.state.threads?.length && Array.isArray(serverData.threads)) {
         this.state.threads = serverData.threads;
       }
+      if (serverData.settings && typeof serverData.settings === 'object') {
+        this.state.settings = serverData.settings;
+      }
       this.saveLocal(false);
     } catch {
       // Offline mode works seamlessly
@@ -583,6 +587,45 @@ export class SalonStore {
       // Saved locally
     }
     return this.state.matrix;
+  }
+
+  async fetchSettings() {
+    try {
+      const res = await fetch('/api/settings');
+      if (!res.ok) return this.state.settings;
+      const data = await res.json();
+      if (data && data.settings && typeof data.settings === 'object') {
+        this.state.settings = data.settings;
+        this.saveLocal(false);
+      }
+      return this.state.settings;
+    } catch {
+      return this.state.settings;
+    }
+  }
+
+  async saveSettings(patch) {
+    // Settings are owner-only — send the admin token when available.
+    const headers = { 'Content-Type': 'application/json' };
+    if (this.adminSession?.token) {
+      headers.Authorization = `Bearer ${this.adminSession.token}`;
+    }
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patch)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.settings) {
+        this.state.settings = data.settings;
+        this.saveLocal(false);
+        return { ok: true, settings: data.settings };
+      }
+      return { ok: false, error: data.error || 'Could not save settings.' };
+    } catch {
+      return { ok: false, error: 'Could not reach the salon. Please try again.' };
+    }
   }
 
   async deleteStyle(styleId) {
