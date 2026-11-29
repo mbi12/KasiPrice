@@ -1302,35 +1302,43 @@ function renderMatrixEditor() {
   const lengthInput = document.getElementById('matrixLengthInput');
   const thead = document.querySelector('#matrixEditTable thead');
   const tbody = document.getElementById('matrixEditBody');
-  const statusEl = document.getElementById('matrixSaveStatus');
   if (!sizeInput || !lengthInput || !thead || !tbody) return;
 
+  // The matrix is keyed by the stable size/length IDs. Labels are display-only.
+  const sizeIds = SIZE_OPTIONS.map((s) => s.id);
+  const lengthIds = LENGTH_OPTIONS.map((l) => l.id);
   const matrix = getPriceMatrix();
-  const sizeEntries = Object.entries(matrix);
-  const lengthKeys = sizeEntries.length ? Object.keys(sizeEntries[0][1]) : [];
+  const official = OFFICIAL_PRICE_MATRIX;
 
-  // Size names textarea — one label per line, indexed by size key.
-  sizeInput.value = sizeEntries.map(([id]) => sizeLabel(id)).join('\n');
-  // Length names textarea — one label per line, indexed by length key.
-  lengthInput.value = lengthKeys.map((k) => lengthLabel(k)).join('\n');
+  // Value with an OFFICIAL_PRICE_MATRIX fallback for missing/invalid entries.
+  const valueFor = (sizeId, lenId) => {
+    const raw = matrix?.[sizeId]?.[lenId];
+    const n = Number(raw);
+    if (Number.isFinite(n)) return n;
+    return Number(official?.[sizeId]?.[lenId] ?? 0);
+  };
 
-  // Build the edit table header (length labels).
+  // Labels are shown read-only (they do not drive the matrix keys).
+  sizeInput.value = sizeIds.map((id) => sizeLabel(id)).join('\n');
+  lengthInput.value = lengthIds.map((id) => lengthLabel(id)).join('\n');
+  sizeInput.readOnly = true;
+  lengthInput.readOnly = true;
+
   thead.innerHTML = `
     <tr>
       <th>Braid Size</th>
-      ${lengthKeys.map((k) => `<th>${esc(lengthLabel(k))}</th>`).join('')}
+      ${lengthIds.map((l) => `<th>${esc(lengthLabel(l))}</th>`).join('')}
     </tr>`;
 
-  // Build editable price cells.
-  tbody.innerHTML = sizeEntries
+  tbody.innerHTML = sizeIds
     .map(
-      ([sizeId, row]) => `
+      (sizeId) => `
       <tr>
         <td><strong>${esc(sizeLabel(sizeId))}</strong></td>
-        ${lengthKeys
+        ${lengthIds
           .map(
-            (len) =>
-              `<td><input type="number" class="input-text matrix-price-input" data-size="${esc(sizeId)}" data-length="${esc(len)}" min="0" max="5000" value="${Number(row[len] || 0)}" /></td>`
+            (lenId) =>
+              `<td><input type="number" class="input-text matrix-price-input" data-size="${esc(sizeId)}" data-length="${esc(lenId)}" min="0" max="5000" value="${valueFor(sizeId, lenId)}" /></td>`
           )
           .join('')}
       </tr>`
@@ -1338,56 +1346,64 @@ function renderMatrixEditor() {
     .join('');
 }
 
-function saveMatrixEditor() {
+async function saveMatrixEditor() {
   if (!requireAdminAuth()) return;
-  const sizeInput = document.getElementById('matrixSizeInput');
-  const lengthInput = document.getElementById('matrixLengthInput');
   const tbody = document.getElementById('matrixEditBody');
   const statusEl = document.getElementById('matrixSaveStatus');
-  if (!sizeInput || !lengthInput || !tbody) return;
+  if (!tbody) return;
 
-  const sizeLabels = sizeInput.value.split('\n').map((s) => s.trim()).filter(Boolean);
-  const lengthLabels = lengthInput.value.split('\n').map((s) => s.trim()).filter(Boolean);
+  const sizeIds = SIZE_OPTIONS.map((s) => s.id);
+  const lengthIds = LENGTH_OPTIONS.map((l) => l.id);
 
-  // Gather current matrix from the table inputs, keyed by current size/length ids.
+  // Gather and validate prices, keyed by the STABLE ids (labels are ignored).
   const matrix = {};
-  tbody.querySelectorAll('.matrix-price-input').forEach((inp) => {
-    const sizeId = inp.dataset.size;
-    const len = inp.dataset.length;
-    const val = Math.max(0, Math.round(Number(inp.value) || 0));
-    if (!matrix[sizeId]) matrix[sizeId] = {};
-    matrix[sizeId][len] = val;
-  });
-
-  // Re-key the matrix to the new size labels and length labels (preserves order).
-  const currentSizeIds = Object.keys(matrix);
-  const currentLenIds = currentSizeIds.length ? Object.keys(matrix[currentSizeIds[0]]) : [];
-  const newMatrix = {};
-  sizeLabels.forEach((label, i) => {
-    const srcId = currentSizeIds[i];
-    newMatrix[label] = {};
-    lengthLabels.forEach((ll, j) => {
-      const srcLen = currentLenIds[j];
-      newMatrix[label][ll] = srcId && matrix[srcId] ? Number(matrix[srcId][srcLen] || 0) : 0;
-    });
-  });
-
-  store
-    .updateMatrix(newMatrix)
-    .then(() => {
-      if (statusEl) {
-        statusEl.textContent = '✓ Matrix saved — live on the Price List.';
-        statusEl.style.color = 'var(--success)';
+  const invalid = [];
+  for (const sizeId of sizeIds) {
+    matrix[sizeId] = {};
+    for (const lenId of lengthIds) {
+      const inp = tbody.querySelector(
+        `.matrix-price-input[data-size="${sizeId}"][data-length="${lenId}"]`
+      );
+      const n = Number(inp?.value);
+      if (!Number.isFinite(n) || n < 0) {
+        invalid.push(`${sizeLabel(sizeId)} / ${lengthLabel(lenId)}`);
+        continue;
       }
-      showToast('Price matrix saved');
-      renderAll();
-    })
-    .catch(() => {
-      if (statusEl) {
-        statusEl.textContent = 'Saved locally (server unreachable).';
-        statusEl.style.color = 'var(--text-muted)';
-      }
-    });
+      matrix[sizeId][lenId] = Math.round(Math.min(5000, n));
+    }
+  }
+
+  if (invalid.length) {
+    if (statusEl) {
+      statusEl.textContent = `Please fix invalid prices: ${invalid.join(', ')}`;
+      statusEl.style.color = 'var(--danger)';
+    }
+    showToast('Price matrix has invalid values — fix before saving');
+    return;
+  }
+
+  try {
+    await store.updateMatrix(matrix);
+    if (statusEl) {
+      statusEl.textContent = '✓ Matrix saved — live on the Price List.';
+      statusEl.style.color = 'var(--success)';
+    }
+    showToast('Price matrix saved');
+    await renderAll();
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Save failed: ${err.message}`;
+      statusEl.style.color = 'var(--text-muted)';
+    }
+  }
+}
+
+// Repair step: reset the matrix to the declared official prices.
+async function repairMatrixToOfficial() {
+  if (!requireAdminAuth()) return;
+  await store.updateMatrix(structuredClone(OFFICIAL_PRICE_MATRIX));
+  showToast('Price matrix restored to the official prices');
+  await renderAll();
 }
 
 function openEditStyleModal(styleId) {
@@ -1682,6 +1698,7 @@ function bindEvents() {
     });
   });
   document.getElementById('matrixSaveBtn')?.addEventListener('click', saveMatrixEditor);
+  document.getElementById('matrixRepairBtn')?.addEventListener('click', repairMatrixToOfficial);
   document.querySelectorAll('[data-goto-admin-pane]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.adminPane = btn.dataset.gotoAdminPane;

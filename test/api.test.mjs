@@ -392,6 +392,38 @@ test('booking: admin walk-in may set status & price (authenticated)', async () =
   });
 });
 
+// ---------- matrix key integrity (C1) ----------
+test('matrix: stable IDs are required — label-keyed matrices are rejected', async () => {
+  await withApp(async (base) => {
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'TestPass123' }
+    });
+    const { token } = await login.json();
+
+    // A matrix keyed by display labels ("Jumbo") must be rejected.
+    const labelKeyed = await jfetch(base, 'PATCH', '/api/pricing', {
+      body: {
+        matrix: {
+          Jumbo: { Midback: 130, Butt: 160, Knee: 200 },
+          Large: { Midback: 160, Butt: 200, Knee: 250 },
+          Medium: { Midback: 180, Butt: 250, Knee: 300 },
+          S_Medium: { Midback: 200, Butt: 300, Knee: 400 },
+          Small: { Midback: 250, Butt: 350, Knee: 500 }
+        }
+      },
+      token
+    });
+    assert.equal(labelKeyed.status, 400);
+
+    // A matrix with a missing size is rejected.
+    const missing = await jfetch(base, 'PATCH', '/api/pricing', {
+      body: { matrix: { jumbo: { midback: 1, butt: 2, knee: 3 } } },
+      token
+    });
+    assert.equal(missing.status, 400);
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {
