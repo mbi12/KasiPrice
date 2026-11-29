@@ -63,6 +63,29 @@ test('Live matrix setter/getter round-trips and is defensive', () => {
   assert.deepEqual(getPriceMatrix(), original);
 });
 
+test('calculateStylePrice never returns P0/NaN — falls back to official matrix', () => {
+  const original = getPriceMatrix();
+  try {
+    // Empty live matrix: matrix styles must fall back to OFFICIAL_PRICE_MATRIX.
+    setPriceMatrix({});
+    const v1 = calculateStylePrice({}, 'medium', 'midback');
+    assert.ok(Number.isFinite(v1) && v1 > 0, 'medium/midback falls back to official');
+    assert.equal(v1, OFFICIAL_PRICE_MATRIX.medium.midback);
+
+    // A bogus matrix value must be replaced, not returned as 0/NaN.
+    setPriceMatrix({ small: { midback: 0, butt: NaN } });
+    const v2 = calculateStylePrice({}, 'small', 'midback');
+    assert.ok(Number.isFinite(v2) && v2 > 0, 'zero price falls back');
+
+    // Flat style with a missing flatPrice still resolves to the specialty rate.
+    setPriceMatrix({});
+    const flat = { pricingMode: 'flat' };
+    assert.equal(calculateStylePrice(flat, 'medium', 'midback'), SPECIALTY_FLAT_PRICE);
+  } finally {
+    setPriceMatrix(original);
+  }
+});
+
 test('Catalog seed holds the 7 real hairstyles with no demo photos', () => {
   assert.equal(INITIAL_HAIRSTYLES.length, 7);
   assert.ok(INITIAL_HAIRSTYLES.some((s) => s.id === 'knotless' && s.pricingMode === 'matrix'));

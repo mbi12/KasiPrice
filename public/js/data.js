@@ -81,19 +81,34 @@ export const SPECIALTY_FLAT_PRICE = 250; // Pick n' Drop / Switch / Hardread / S
 
 export function calculateStylePrice(style, sizeId = 'medium', lengthId = 'midback') {
   if (!style) return 0;
+
+  // Flat-rate styles (Pick n' Drop / Switch / Hardread / Softdread).
   if (style.pricingMode === 'flat') {
-    const base = Number(style.flatPrice || SPECIALTY_FLAT_PRICE);
-    if (lengthId === 'knee') return base + 50;
-    return base;
+    let base = Number(style.flatPrice);
+    if (!Number.isFinite(base) || base <= 0) base = SPECIALTY_FLAT_PRICE;
+    return lengthId === 'knee' ? base + 50 : base;
   }
-  if (style.customMatrix && style.customMatrix[sizeId]?.[lengthId]) {
-    return Number(style.customMatrix[sizeId][lengthId]);
+
+  // A per-style custom matrix, when present and holding a valid price.
+  const custom = style.customMatrix?.[sizeId]?.[lengthId];
+  if (Number.isFinite(Number(custom)) && Number(custom) > 0) {
+    return Number(custom);
   }
-  const sizeRow = liveMatrix[sizeId] || liveMatrix.medium;
-  if (!sizeRow) return 0;
-  const matrixPrice = sizeRow[lengthId] ?? sizeRow.midback;
-  const styleOffset = Number(style.priceOffset || 0);
-  return Math.max(80, matrixPrice + styleOffset);
+
+  // Live matrix, with an OFFICIAL_PRICE_MATRIX fallback so a missing or empty
+  // matrix never yields 0 / NaN.
+  const sizeRow =
+    liveMatrix[sizeId] ||
+    OFFICIAL_PRICE_MATRIX[sizeId] ||
+    OFFICIAL_PRICE_MATRIX.medium ||
+    liveMatrix.medium;
+  let matrixPrice = Number(sizeRow?.[lengthId] ?? sizeRow?.midback);
+  if (!Number.isFinite(matrixPrice) || matrixPrice <= 0) {
+    matrixPrice = Number(OFFICIAL_PRICE_MATRIX[sizeId]?.[lengthId] ?? OFFICIAL_PRICE_MATRIX.medium?.midback ?? 0);
+  }
+  const styleOffset = Number(style.priceOffset) || 0;
+  const value = matrixPrice + styleOffset;
+  return Math.max(80, Number.isFinite(value) ? value : 80);
 }
 
 export const CATEGORIES = [
