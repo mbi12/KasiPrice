@@ -871,6 +871,24 @@ async function renderBookingView() {
     `;
   }
 
+  // When the client is signed in to her account, her name and phone are already
+  // stored — pre-fill and lock them so she never re-enters her details, and hide
+  // the one-time password field (she's already authenticated via her token).
+  const signedInBooking = store.isClient();
+  const bookingAcct = store.clientSession?.client || {};
+  const bookNameInput = document.getElementById('clientNameInput');
+  const bookPhoneInput = document.getElementById('clientPhoneInput');
+  const passField = document.getElementById('clientPasswordInput')?.closest('.field');
+  if (bookNameInput) {
+    bookNameInput.value = signedInBooking ? bookingAcct.name || '' : bookNameInput.value;
+    bookNameInput.readOnly = Boolean(signedInBooking);
+  }
+  if (bookPhoneInput) {
+    bookPhoneInput.value = signedInBooking ? `+267 ${bookingAcct.phone || ''}`.trim() : bookPhoneInput.value;
+    bookPhoneInput.readOnly = Boolean(signedInBooking);
+  }
+  if (passField) passField.classList.toggle('hidden', Boolean(signedInBooking));
+
   await renderClientBookingsLookup();
 }
 
@@ -1805,8 +1823,12 @@ function bindEvents() {
 
   document.getElementById('bookingForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const clientName = document.getElementById('clientNameInput')?.value.trim();
-    const clientPhone = document.getElementById('clientPhoneInput')?.value.trim();
+    // If signed in to an account, her name/phone come from the account (no need
+    // to re-enter them). Otherwise they come from the form fields.
+    const signedIn = store.isClient();
+    const acct = store.clientSession?.client || {};
+    const clientName = String((signedIn ? acct.name : document.getElementById('clientNameInput')?.value) || '').trim();
+    const clientPhone = String((signedIn ? acct.phone : document.getElementById('clientPhoneInput')?.value) || '').trim();
     if (!clientName || !clientPhone) {
       showToast('Please enter your full name and phone number');
       return;
