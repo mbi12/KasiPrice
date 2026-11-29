@@ -12,6 +12,10 @@ import {
 const STORAGE_KEY = 'nicole_beauty_parlour_state_v5';
 const CHANNEL_NAME = 'nicole_beauty_parlour_channel_v4';
 const ADMIN_SESSION_KEY = 'nbp_admin_session_v3';
+// Legacy keys from older app versions that are no longer read. They are removed
+// once on startup so stale client data and the old offline credential entry
+// do not linger in the browser.
+const LEGACY_KEYS = ['nicole_beauty_parlour_state_v4', 'nbp_admin_offline_cred_v3'];
 
 export function normalizePhoneClient(raw = '') {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -37,6 +41,7 @@ function getDefaultState() {
 
 export class SalonStore {
   constructor() {
+    this.purgeLegacyStorage();
     this.listeners = new Set();
     this.state = this.loadLocal();
     this.adminSession = this.loadAdminSession();
@@ -51,6 +56,17 @@ export class SalonStore {
           this.emit();
         }
       };
+    }
+  }
+
+  /* ================= LEGACY CLEANUP ================= */
+  purgeLegacyStorage() {
+    for (const key of LEGACY_KEYS) {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
     }
   }
 
@@ -145,8 +161,8 @@ export class SalonStore {
     if (cleanPhone.length < 7) {
       return { ok: false, error: 'Please enter a valid phone number (at least 7 digits).' };
     }
-    if (newPassword && String(newPassword).length < 6) {
-      return { ok: false, error: 'New password must be at least 6 characters.' };
+    if (newPassword && String(newPassword).length < 10) {
+      return { ok: false, error: 'New password must be at least 10 characters.' };
     }
 
     // Verify and rotate on the server only — no local/offline fallback.
@@ -288,12 +304,6 @@ export class SalonStore {
   }
 
   async addStyle(stylePayload) {
-    this.addNotification({
-      title: 'New Couture Style Published',
-      body: `"${stylePayload.name}" is now live across Services, Price List & Booking!`,
-      type: 'style'
-    });
-
     const res = await fetch('/api/styles', {
       method: 'POST',
       headers: this.getAuthHeaders(),
@@ -304,6 +314,12 @@ export class SalonStore {
       throw new Error(err.error || 'Could not publish the service.');
     }
     await this.syncFromServer();
+    // Only confirm after the server has accepted the change.
+    this.addNotification({
+      title: 'New Couture Style Published',
+      body: `"${stylePayload.name}" is now live across Services, Price List & Booking!`,
+      type: 'style'
+    });
     return this.state.styles[0];
   }
 
@@ -352,12 +368,6 @@ export class SalonStore {
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
 
-    this.addNotification({
-      title: `Campaign Live: ${promoPayload.title}`,
-      body: `Code ${code} (${promoPayload.discountPercent}% OFF) published to the site.`,
-      type: 'promo'
-    });
-
     const res = await fetch('/api/promotions', {
       method: 'POST',
       headers: this.getAuthHeaders(),
@@ -368,6 +378,12 @@ export class SalonStore {
       throw new Error(err.error || 'Could not publish the promotion.');
     }
     await this.syncFromServer();
+    // Only confirm after the server has accepted the change.
+    this.addNotification({
+      title: `Campaign Live: ${promoPayload.title}`,
+      body: `Code ${code} (${promoPayload.discountPercent}% OFF) published to the site.`,
+      type: 'promo'
+    });
     return this.state.promotions[0];
   }
 
