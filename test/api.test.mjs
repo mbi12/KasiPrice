@@ -576,6 +576,41 @@ test('client: login fails closed for a phone with no account', async () => {
   });
 });
 
+test('client: registration creates an account (and cannot be duplicated)', async () => {
+  await withApp(async (base) => {
+    // Register a brand-new client.
+    const reg = await jfetch(base, 'POST', '/api/client/register', {
+      body: { name: 'New Client', phone: '+267 72 555 666', password: 'Secret123' }
+    });
+    assert.equal(reg.status, 201);
+    const { token, client } = await reg.json();
+    assert.equal(client.phone, '72555666');
+    assert.equal(client.name, 'New Client');
+
+    // The returned token works for the client's bookings route.
+    const mine = await jfetch(base, 'GET', '/api/client/bookings', { token });
+    assert.equal(mine.status, 200);
+
+    // Registering the same phone again is rejected.
+    const dup = await jfetch(base, 'POST', '/api/client/register', {
+      body: { name: 'Other', phone: '+267 72 555 666', password: 'Secret123' }
+    });
+    assert.equal(dup.status, 409);
+
+    // Short password is rejected.
+    const short = await jfetch(base, 'POST', '/api/client/register', {
+      body: { name: 'X', phone: '+267 72 777 888', password: '123' }
+    });
+    assert.equal(short.status, 400);
+
+    // The new client can log in with phone + password.
+    const login = await jfetch(base, 'POST', '/api/client/login', {
+      body: { phone: '72555666', password: 'Secret123' }
+    });
+    assert.equal(login.status, 200);
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {
