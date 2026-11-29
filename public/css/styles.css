@@ -679,15 +679,6 @@ button {
   white-space: nowrap;
 }
 
-.status-dot,
-.live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--success);
-  flex-shrink: 0;
-}
-
 .desktop-nav {
   display: flex;
   align-items: center;
@@ -2425,20 +2416,6 @@ button {
   font-weight: 800;
   display: grid;
   place-items: center;
-}
-
-.admin-dot {
-  position: absolute;
-  top: -2px;
-  right: -4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-muted);
-}
-
-.admin-dot.unlocked {
-  background: var(--success);
 }
 
 /* ================= MODALS & MOBILE BOTTOM SHEETS ================= */
