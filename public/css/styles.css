@@ -803,32 +803,51 @@ button {
   background: rgba(230, 192, 98, 0.24);
 }
 
-.header-icon-btn {
+/* Two clearly-labelled action buttons: icon + readable text */
+.header-action-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--gold);
-  color: #1a1206;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
   flex-shrink: 0;
   text-decoration: none;
+  border: 1px solid rgba(0, 0, 0, 0.2);
   transition: background 140ms ease, transform 140ms ease;
 }
 
-.header-icon-btn:hover {
+.header-action-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+/* Call — gold */
+.header-call-btn {
+  background: var(--gold);
+  color: #1a1206;
+}
+
+.header-call-btn:hover {
   background: var(--gold-hover);
 }
 
-.header-icon-btn:active {
-  transform: scale(0.94);
+/* WhatsApp — black, so the two buttons are clearly different */
+.header-whatsapp-btn {
+  background: #1c1c1c;
+  color: #ffffff;
 }
 
-.header-icon-btn svg {
-  width: 17px;
-  height: 17px;
+.header-whatsapp-btn:hover {
+  background: #000000;
+}
+
+.header-action-btn:active {
+  transform: scale(0.95);
 }
 
 .header-strip {
@@ -920,6 +939,11 @@ button {
 @media (max-width: 480px) {
   .header-strip {
     gap: 6px;
+  }
+  .header-action-btn {
+    padding: 6px 11px;
+    font-size: 12px;
+    gap: 4px;
   }
   .header-my-booking {
     margin-left: 0;
