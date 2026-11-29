@@ -155,7 +155,28 @@ function showConfirmModal({ title, message, confirmLabel = 'Done', onConfirm = n
 }
 
 /* ================= NAVIGATION & MODALS ================= */
+// Client-facing sections that only appear after an account is created.
+const CLIENT_ONLY_TABS = ['services', 'prices', 'book', 'messages'];
+
+function updateClientNavVisibility() {
+  const signedIn = store.isClient();
+  document.querySelectorAll('.nav-link[data-tab], .bottom-tab[data-tab]').forEach((btn) => {
+    const tab = btn.dataset.tab;
+    if (CLIENT_ONLY_TABS.includes(tab)) {
+      btn.classList.toggle('hidden', !signedIn);
+    }
+  });
+}
+
 function switchTab(tabId) {
+  // Client sections require an account — signed-out visitors are sent to login.
+  // (Owner/admin sessions also pass, since the owner uses Messages to reply.)
+  if (CLIENT_ONLY_TABS.includes(tabId) && !store.isClient() && !store.isAdmin()) {
+    switchTab('account');
+    showToast('Please sign in or create your account first');
+    return;
+  }
+
   ui.activeTab = tabId;
   document.querySelectorAll('.view').forEach((v) => {
     v.classList.toggle('active', v.id === `view-${tabId}`);
@@ -1611,6 +1632,7 @@ async function openFlyerModal(promo) {
 
 function renderAll() {
   syncAdminAuthUi();
+  updateClientNavVisibility();
   renderServicesCatalog();
   renderPricesView();
   renderBookingView();
