@@ -38,6 +38,27 @@
     />
 
     <link rel="stylesheet" href="/css/styles.css" />
+
+    <!-- F5: structured data for SEO -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BeautySalon",
+        "name": "Nicole Beauty Parlour",
+        "description": "Nicole Beauty Parlour in Gaborone, Botswana — braid, twist and specialty hairstyles with transparent BWP pricing and online appointment booking.",
+        "telephone": "+26772517904",
+        "url": "https://nicole-beauty-parlour.vercel.app",
+        "areaServed": "Gaborone, Botswana",
+        "address": {
+          "@type": "PostalAddress",
+          "addressLocality": "Gaborone",
+          "addressRegion": "Gaborone",
+          "addressCountry": "BW"
+        },
+        "openingHours": "Mo-Sa 07:30-19:00",
+        "priceRange": "$$"
+      }
+    </script>
   </head>
 
   <body class="splash-locked">
@@ -118,7 +139,7 @@
             />
             <span class="open-badge">
               <span class="status-dot"></span>
-              <span class="hide-sm">Open • 07:30–19:00</span>
+              <span class="hide-sm" id="openStatusBadge">Open • 07:30–19:00</span>
             </span>
           </button>
 

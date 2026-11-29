@@ -255,11 +255,13 @@ function renderServicesCatalog() {
 
   const catStrip = document.getElementById('categoryStrip');
   if (catStrip) {
-    catStrip.innerHTML = CATEGORIES.map((cat) => {
-      const catId = typeof cat === 'object' ? cat.id : cat;
-      const catLbl = typeof cat === 'object' ? cat.label : cat;
-      return `<button type="button" class="cat-chip ${ui.selectedCategory === catId ? 'active' : ''}" data-cat="${esc(catId)}">${esc(catLbl)}</button>`;
-    }).join('');
+    catStrip.innerHTML =
+      `<button type="button" class="cat-chip ${ui.selectedCategory === 'all' ? 'active' : ''}" data-cat="all">All</button>` +
+      CATEGORIES.map((cat) => {
+        const catId = typeof cat === 'object' ? cat.id : cat;
+        const catLbl = typeof cat === 'object' ? cat.label : cat;
+        return `<button type="button" class="cat-chip ${ui.selectedCategory === catId ? 'active' : ''}" data-cat="${esc(catId)}">${esc(catLbl)}</button>`;
+      }).join('');
     catStrip.querySelectorAll('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.selectedCategory = btn.dataset.cat;
@@ -956,6 +958,36 @@ function renderContact() {
   });
 }
 
+// F2: compute whether the salon is open right now, in the salon timezone.
+function renderOpenStatus() {
+  const el = document.getElementById('openStatusBadge');
+  if (!el) return;
+  const now = new Date();
+  const dayName = new Intl.DateTimeFormat('en-US', {
+    timeZone: SALON_TIMEZONE,
+    weekday: 'short'
+  })
+    .format(now)
+    .toLowerCase();
+  const dayIndex = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(dayName);
+  const closedToday = CLOSED_WEEKDAYS.includes(dayIndex);
+
+  const timeStr = new Intl.DateTimeFormat('en-GB', {
+    timeZone: SALON_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+    .format(now);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const minutes = hh * 60 + mm;
+  const openMin = 7 * 60 + 30;
+  const closeMin = 19 * 60;
+  const isOpen = !closedToday && minutes >= openMin && minutes < closeMin;
+
+  el.textContent = isOpen ? `Open • ${SALON_HOURS}` : `Closed • ${SALON_HOURS}`;
+}
+
 /* ================= VIEW 5: PROTECTED ADMIN PANEL ================= */
 function getStatusSlug(status = '') {
   const s = status.toLowerCase();
@@ -1491,6 +1523,7 @@ async function openFlyerModal(promo) {
 
 async function renderAll() {
   syncAdminAuthUi();
+  renderOpenStatus();
   renderServicesCatalog();
   renderPricesView();
   await renderBookingView();
@@ -1515,6 +1548,14 @@ function bindEvents() {
   document.querySelectorAll('.modal-backdrop').forEach((bd) => {
     bd.addEventListener('click', (e) => {
       if (e.target === bd) closeModal(bd.id);
+    });
+  });
+
+  // F4: Escape closes any open modal.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach((m) => {
+      closeModal(m.id);
     });
   });
 
@@ -1993,7 +2034,8 @@ async function runAnimatedSplashScreen() {
     splash.addEventListener('click', finishSplash, { once: true });
   }, 850);
 
-  const duration = 10000;
+  // F3: keep the splash under ~2.2s so the app is usable quickly.
+  const duration = 2200;
   const start = performance.now();
 
   const tick = (now) => {

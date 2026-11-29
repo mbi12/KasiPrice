@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# API routes are not for crawlers.
+Disallow: /api/

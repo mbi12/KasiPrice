@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nicole-beauty-parlour-v7';
+const CACHE_NAME = 'nicole-beauty-parlour-v8';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -29,7 +29,11 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then(async (cache) => {
+        // F6: cache each asset individually so a single missing file does not
+        // fail the whole install.
+        await Promise.allSettled(CORE_ASSETS.map((url) => cache.add(url)));
+      })
       .then(() => self.skipWaiting())
   );
 });
