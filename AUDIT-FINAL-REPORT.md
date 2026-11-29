@@ -1,7 +1,7 @@
 # Audit 2026-11 — Final Report
 
 **Branch:** `fix/audit-2026-11` → **PR:** [#2](https://github.com/mbi12/KasiPrice/pull/2)
-**Base:** `c84e015` · **Commits:** 6 (one per phase) · **Tests:** 18/18 pass
+**Base:** `c84e015` · **Commits:** 13 (audit phases + follow-up fixes) · **Tests:** 20/20 pass
 **Live sites:** `https://nicole-beauty-parlour.vercel.app` · `https://kasiprice.vercel.app`
 
 Every issue from the audit (A1–F6) was confirmed present in Phase 0 recon and
@@ -40,9 +40,25 @@ and API fields preserved (changes additive only).
 | F6 | Whole-set SW caching | `sw.js` caches each core asset individually (new cache v8) | `977a352` |
 | — | Rollback safety | Restored ESM-compatible `npm start` listener in `server.js` | `9d4ae5e` |
 
+### Follow-up bug fixes (reported post-audit)
+
+| ID | Issue | Fix | Commits |
+| --- | --- | --- | --- |
+| — | Twists missing from admin dropdowns | Category `<select>`s now populated from `CATEGORIES` (was hardcoded, missing "Twists", blanking the category on edit) | `5bd3144` |
+| — | Past slots shown for today | Slots already past (salon timezone) are hidden; Confirm disabled when none remain | `5bd3144` |
+| — | Walk-in UTC date + custom time list | Walk-in uses salon-timezone date (`getTodayIso()`) and the public `TIME_SLOTS` list | `5bd3144` |
+| — | Password min is 6, not 10 | Minimum raised to **10** on client and server; server rejects short new passwords (no silent fallback) | `83bb3ae`, `c940a96` |
+| — | `calculateStylePrice` can return P0 | Falls back to `OFFICIAL_PRICE_MATRIX`; never returns P0/NaN | `f243120` |
+| — | Silent failures + premature notices | Service/promo/status edits wrapped in try/catch with error toasts; success notices fire only after server confirm; optimistic notifications removed | `c940a96`, `5bd3144` |
+| — | No social tags | Added Open Graph + Twitter meta tags | `1f38c9b` |
+| — | WhatsApp no prefilled text | Added `?text=` prefilled message | `1f38c9b` |
+| — | Mobile tab labelled "Messages" | Renamed to "Contact" | `1f38c9b` |
+| — | Splash every visit + fake "Syncing…" | Plays only on first (uncached) load via SW controller check; honest status copy | `5bd3144` |
+| — | Old browser data never deleted | Purges legacy `nicole_beauty_parlour_state_v4` (old client data) + `nbp_admin_offline_cred_v3` (old offline credential) on startup | `c940a96` |
+
 ## 2. Verified
 
-- `npm test` → **18/18 pass** (`test/data.test.mjs` + `test/api.test.mjs`).
+- `npm test` → **20/20 pass** (`test/data.test.mjs` + `test/api.test.mjs`), including new tests for the 10-char password policy and the `calculateStylePrice` P0 fallback.
 - `node scripts/verify-build.mjs` → "Verified 27 core files and 7 hairstyle photos."
 - `node --check` clean on all changed JS (`server.js`, `lib/auth.js`,
   `lib/storage.js`, `public/js/{app,data,store,flyer}.js`, `public/sw.js`,
