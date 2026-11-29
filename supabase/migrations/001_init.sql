@@ -96,6 +96,15 @@ CREATE TABLE IF NOT EXISTS nbp_messages (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Client accounts: phone + password (set on first booking). Passwords are
+-- stored only as scrypt hashes.
+CREATE TABLE IF NOT EXISTS nbp_clients (
+  phone         TEXT PRIMARY KEY,
+  name          TEXT,
+  password_hash TEXT NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ---------- Indexes ----------
 
 -- Prevent double-booking a braider's slot (ignore cancelled bookings).
@@ -113,6 +122,7 @@ ALTER TABLE nbp_promotions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nbp_bookings  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nbp_settings  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nbp_messages  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE nbp_clients   ENABLE ROW LEVEL SECURITY;
 
 -- No public policies: only the service role (which bypasses RLS) accesses data.
 -- Replace with explicit ownership policies if you later add app users.
