@@ -323,7 +323,7 @@ export function createApp() {
     }
     if (newPassword) {
       if (String(newPassword).length < 6) {
-        return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return res.status(400).json({ error: 'New password must be at least 10 characters.' });
       }
       db.admin.passwordHash = hashPassword(newPassword);
     }

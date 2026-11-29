@@ -230,3 +230,12 @@ export const INITIAL_PROMOTIONS = [];
 export const INITIAL_BOOKINGS = [];
 
 export const INITIAL_THREADS = [];
+
+// Single source of truth for the Call / WhatsApp buttons.
+export const SALON_CONTACT = {
+  phoneIntl: '+26772517904',
+  whatsapp: '26772517904', // digits only, used for https://wa.me/<number>
+  display: '+267 72 517 904',
+  hours: '07:30–19:00',
+  location: 'Gaborone, Botswana'
+};

@@ -1,6 +1,7 @@
 // Nicole Beauty Parlour — Clean Professional Salon App & Protected Admin Suite
 import {
   SALON_INFO,
+  SALON_CONTACT,
   OFFICIAL_PRICE_MATRIX,
   SPECIALTY_FLAT_PRICE,
   getPriceMatrix,
@@ -62,6 +63,17 @@ const ui = {
   lastFlyerBlob: null,
   lastFlyerPromo: null
 };
+
+// ---- Call / WhatsApp helpers (single source: SALON_CONTACT in data.js) ----
+function waNumberFor(rawPhone) {
+  const digits = normalizePhoneClient(rawPhone);
+  return digits.length === 8 ? `267${digits}` : digits;
+}
+
+function openWhatsApp(text = '', number = SALON_CONTACT.whatsapp) {
+  const url = `https://wa.me/${number}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+  window.open(url, '_blank', 'noopener');
+}
 
 function esc(value) {
   return String(value ?? '')
@@ -178,6 +190,7 @@ function switchTab(tabId) {
   }
 
   ui.activeTab = tabId;
+  document.body.dataset.tab = tabId;
   document.querySelectorAll('.view').forEach((v) => {
     v.classList.toggle('active', v.id === `view-${tabId}`);
   });
@@ -187,6 +200,7 @@ function switchTab(tabId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
   if (tabId === 'messages') {
+    syncHeaderContactLinks();
     store.markThreadRead('');
     renderMessenger();
     scrollChatBottom();
@@ -1370,12 +1384,17 @@ function openReceiptModal(bk) {
     </div>
 
     <div class="form-row-2 mt-14">
-      <button type="button" class="btn btn-primary full-width" id="receiptMessageBtn">
-        Message Salon in App
-      </button>
-      <button type="button" class="btn btn-secondary full-width" id="closeReceiptDoneBtn">
-        Done
-      </button>
+      <div class="fab-stack">
+        <button type="button" class="btn btn-primary full-width" id="receiptMessageBtn">
+          Message Salon in App
+        </button>
+        <button type="button" class="btn btn-whatsapp full-width" id="receiptWhatsAppBtn">
+          ${store.isAdmin() ? 'WhatsApp the Client' : 'WhatsApp the Salon'}
+        </button>
+        <button type="button" class="btn btn-secondary full-width" id="closeReceiptDoneBtn">
+          Done
+        </button>
+      </div>
     </div>
   `;
 
@@ -1390,6 +1409,16 @@ function openReceiptModal(bk) {
       input.value = receiptText;
       input.focus();
     }
+  });
+  document.getElementById('receiptWhatsAppBtn')?.addEventListener('click', () => {
+    const variant = `${bk.sizeLabel || 'Standard'}${bk.lengthLabel ? `, ${bk.lengthLabel}` : ''}`;
+    const text = `Booking ${bk.id}: ${bk.styleName} (${variant}) — ${formatPula(bk.total)}. Date: ${bk.date} at ${bk.time}.`;
+    if (store.isAdmin() && bk.clientPhone) {
+      openWhatsApp(text, waNumberFor(bk.clientPhone));
+    } else {
+      openWhatsApp(text);
+    }
+    closeModal('bookingPassModal');
   });
   openModal('bookingPassModal');
 }
@@ -1479,11 +1508,11 @@ function syncAdminAuthUi() {
   if (unlocked && store.adminSession?.admin) {
     const adm = store.adminSession.admin;
     const badge = document.getElementById('adminIdentityBadge');
-    if (badge) badge.textContent = `${adm.name || 'Nicole'} • +267 ${adm.phone}`;
+    if (badge) badge.textContent = `${adm.name || 'Nicole'} • ${adm.phone || SALON_CONTACT.display}`;
     const nm = document.getElementById('credOwnerNameInput');
     const ph = document.getElementById('credNewPhoneInput');
     if (nm && !nm.value) nm.value = adm.name || '';
-    if (ph && !ph.value) ph.value = adm.phone || '72517904';
+    if (ph && !ph.value) ph.value = adm.phone || SALON_CONTACT.phoneIntl;
   }
 }
 
@@ -2623,14 +2652,23 @@ function bindEvents() {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   });
 
-  document.getElementById('shareFlyerBtn')?.addEventListener('click', () => {
+  document.getElementById('shareFlyerBtn')?.addEventListener('click', async () => {
     const p = ui.lastFlyerPromo;
-    switchTab('messages');
-    const input = document.getElementById('chatMessageInput');
-    if (input) {
-      input.value = `${p?.title || 'Special Offer'} at Nicole Beauty Parlour! Use code ${p?.code || ''} to book your appointment.`;
-      input.focus();
+    const text = `${p?.title || 'Special Offer'} at Nicole Beauty Parlour! Use code ${p?.code || ''} to book your appointment.`;
+    try {
+      if (ui.lastFlyerBlob && navigator.canShare) {
+        const file = new File([ui.lastFlyerBlob], `Nicole-Offer-${p?.code || 'flyer'}.png`, {
+          type: 'image/png'
+        });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], text });
+          return;
+        }
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
     }
+    openWhatsApp(text);
   });
 
   // Jump to chat as Nicole

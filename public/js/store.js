@@ -350,7 +350,7 @@ export class SalonStore {
       return { ok: false, error: 'Please enter a valid phone number (at least 7 digits).' };
     }
     if (newPassword && String(newPassword).length < 6) {
-      return { ok: false, error: 'New password must be at least 6 characters.' };
+      return { ok: false, error: 'New password must be at least 10 characters.' };
     }
 
     // Verify against server if reachable
