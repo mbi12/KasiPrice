@@ -421,6 +421,38 @@ export class SalonStore {
     }
   }
 
+  // E2: upload an image to Supabase Storage (admin only). Returns a URL, or
+  // null when storage is not configured/unreachable so the caller can fall
+  // back to a local data URL.
+  async uploadImage(file) {
+    if (!this.isAdmin() || !file) return null;
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('read failed'));
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          resolve(result.slice(result.indexOf(',') + 1));
+        };
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch('/api/uploads', {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        body: JSON.stringify({
+          filename: file.name || 'image.jpg',
+          contentType: file.type || 'image/jpeg',
+          data
+        })
+      });
+      if (!res.ok) return null;
+      const result = await res.json();
+      return result.url || null;
+    } catch {
+      return null;
+    }
+  }
+
   // ---- server-backed booking operations ----
   async fetchAvailability(stylistId, date) {
     try {

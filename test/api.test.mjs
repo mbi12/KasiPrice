@@ -424,6 +424,29 @@ test('matrix: stable IDs are required — label-keyed matrices are rejected', as
   });
 });
 
+// ---------- uploads (E2) ----------
+test('uploads: /api/uploads fails closed when Supabase Storage is unconfigured', async () => {
+  await withApp(async (base) => {
+    const login = await jfetch(base, 'POST', '/api/admin/login', {
+      body: { phone: '72517904', password: 'TestPass123' }
+    });
+    const { token } = await login.json();
+
+    // No SUPABASE_URL/key/bucket in the test env -> 501 (not a crash).
+    const res = await jfetch(base, 'POST', '/api/uploads', {
+      token,
+      body: { filename: 'x.jpg', contentType: 'image/jpeg', data: 'aGVsbG8=' }
+    });
+    assert.equal(res.status, 501);
+
+    // Unauthenticated uploads are rejected.
+    const noAuth = await jfetch(base, 'POST', '/api/uploads', {
+      body: { filename: 'x.jpg', contentType: 'image/jpeg', data: 'aGVsbG8=' }
+    });
+    assert.equal(noAuth.status, 401);
+  });
+});
+
 // ---------- cleanup ----------
 test.after(() => {
   try {

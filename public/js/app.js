@@ -1727,7 +1727,7 @@ function bindEvents() {
   document.getElementById('newStylePhotoInput')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    ui.newStyleImage = await compressImageFile(file, 920, 0.84);
+    ui.newStyleImage = (await store.uploadImage(file)) || (await compressImageFile(file, 920, 0.84));
     const img = document.getElementById('newStylePreviewImg');
     if (img) img.src = ui.newStyleImage;
   });
@@ -1735,7 +1735,7 @@ function bindEvents() {
   document.getElementById('editStylePhotoInput')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    ui.editStyleImage = await compressImageFile(file, 920, 0.84);
+    ui.editStyleImage = (await store.uploadImage(file)) || (await compressImageFile(file, 920, 0.84));
     const img = document.getElementById('editStylePreviewImg');
     if (img) img.src = ui.editStyleImage;
   });
@@ -2022,6 +2022,23 @@ async function runAnimatedSplashScreen() {
   requestAnimationFrame(tick);
 }
 
+// D2: poll the server for new bookings every 30s while signed in as admin,
+// keeping the bookings tab badge live without a manual refresh.
+function startAdminBookingPolling() {
+  const refresh = async () => {
+    if (!store.isAdmin()) return;
+    const bookings = await store.fetchAdminBookings();
+    const badge = document.getElementById('adminTabBookingsCount');
+    if (badge && Array.isArray(bookings)) {
+      badge.textContent = String(bookings.length);
+    }
+    if (ui.adminPane === 'bookings' || ui.adminPane === 'overview') {
+      await renderAdminView();
+    }
+  };
+  setInterval(refresh, 30000);
+}
+
 function init() {
   initViewportEngine();
   runAnimatedSplashScreen();
@@ -2029,6 +2046,7 @@ function init() {
   store.subscribe(() => renderAll());
   renderAll();
   store.syncFromServer();
+  startAdminBookingPolling();
 
   // Hash routing: visiting /#admin (or /#studio) opens the Admin login gate
   // directly — no topbar button needed. Admin signs in with phone number + password.

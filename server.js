@@ -284,6 +284,40 @@ function computePrice(style, { size, length, addOns, promo, matrix }) {
   return { subtotal, discount, total };
 }
 
+// D3 (optional): send a booking confirmation email via Resend. Only active when
+// RESEND_API_KEY and ADMIN_EMAIL are configured. Never blocks the booking.
+async function sendBookingConfirmationEmail(booking) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const to = process.env.ADMIN_EMAIL;
+  if (!apiKey || !to) return;
+  try {
+    const from = process.env.RESEND_FROM || 'onboarding@resend.dev';
+    const subject = `New booking ${booking.id} — ${booking.styleName}`;
+    const html = `
+      <div style="font-family:sans-serif;line-height:1.5">
+        <h3>New booking confirmed</h3>
+        <ul>
+          <li><strong>Ref:</strong> ${booking.id}</li>
+          <li><strong>Client:</strong> ${booking.clientName} (${booking.clientPhone})</li>
+          <li><strong>Service:</strong> ${booking.styleName}</li>
+          <li><strong>Braider:</strong> ${booking.stylistName}</li>
+          <li><strong>When:</strong> ${booking.date} at ${booking.time}</li>
+          <li><strong>Total:</strong> ${formatPula(booking.total)}</li>
+        </ul>
+      </div>`;
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ from, to, subject, html })
+    });
+  } catch (err) {
+    console.error('[resend] booking email failed:', err.message);
+  }
+}
+
 export async function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -730,6 +764,8 @@ export async function createApp() {
     };
 
     const saved = await storage.addBooking(booking);
+    // Optional confirmation email (non-blocking).
+    sendBookingConfirmationEmail(saved).catch(() => {});
     res.status(201).json({ ok: true, booking: publicBooking(saved) });
   });
 
@@ -820,6 +856,56 @@ export async function createApp() {
     if (failIfNoStorage(res)) return;
     const threadId = String(req.query.threadId || '');
     res.json({ messages: await storage.listMessages(threadId) });
+  });
+
+  // ============ UPLOADS (Supabase Storage, E2) ============
+  // Admin-only image upload. Requires Supabase Storage config; if absent the
+  // endpoint reports 501 and the client falls back to a local data URL.
+  app.post('/api/uploads', async (req, res) => {
+    const payload = requireAuth(req, res);
+    if (!payload) return;
+    if (failIfNoStorage(res)) return;
+
+    const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const storageKey = process.env.SUPABASE_STORAGE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    const bucket = process.env.STORAGE_BUCKET;
+    if (!supabaseUrl || !storageKey || !bucket) {
+      return res.status(501).json({ error: 'Image storage is not configured on this deployment.' });
+    }
+
+    const { filename, contentType, data } = req.body || {};
+    if (!filename || !data) {
+      return res.status(400).json({ error: 'filename and base64 data are required.' });
+    }
+    try {
+      const buffer = Buffer.from(String(data), 'base64');
+      const safeName = String(filename).replace(/[^A-Za-z0-9._-]/g, '-');
+      const objectPath = `styles/${Date.now()}-${safeName}`;
+
+      const upstream = await fetch(
+        `${supabaseUrl}/storage/v1/object/${bucket}/${objectPath}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${storageKey}`,
+            'x-upsert': 'true',
+            'Content-Type': String(contentType || 'image/jpeg')
+          },
+          body: buffer
+        }
+      );
+      if (!upstream.ok) {
+        const detail = await upstream.text().catch(() => '');
+        return res.status(502).json({ error: `Upload failed (${upstream.status}).` });
+      }
+      res.json({
+        ok: true,
+        url: `${supabaseUrl}/storage/render/${bucket}/${objectPath}`,
+        key: objectPath
+      });
+    } catch (err) {
+      res.status(502).json({ error: `Upload failed: ${err.message}` });
+    }
   });
 
   // ============ STATIC SPA ============
