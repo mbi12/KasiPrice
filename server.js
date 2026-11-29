@@ -75,6 +75,40 @@ function verifyAdminToken(token) {
   }
 }
 
+function signClientToken(phone) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      phone: normalizePhone(phone),
+      role: 'client',
+      exp: Date.now() + 12 * 60 * 60 * 1000
+    })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyClientToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  if (sig !== expected) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed || parsed.role !== 'client' || parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function requireClientAuth(req) {
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const decoded = verifyClientToken(token);
+  if (!decoded) return null;
+  return storageGetClient(decoded.phone);
+}
+
 function createInitialDb() {
   return {
     admin: {
@@ -88,7 +122,8 @@ function createInitialDb() {
     styles: structuredClone(INITIAL_HAIRSTYLES),
     promotions: structuredClone(INITIAL_PROMOTIONS),
     bookings: structuredClone(INITIAL_BOOKINGS),
-    threads: structuredClone(INITIAL_THREADS)
+    threads: structuredClone(INITIAL_THREADS),
+    clients: []
   };
 }
 
@@ -102,6 +137,9 @@ function loadDb() {
         }
         if (!parsed.matrix || typeof parsed.matrix !== 'object') {
           parsed.matrix = structuredClone(OFFICIAL_PRICE_MATRIX);
+        }
+        if (!Array.isArray(parsed.clients)) {
+          parsed.clients = [];
         }
         return parsed;
       }
@@ -121,6 +159,36 @@ function saveDb() {
   } catch {
     // Read-only serverless filesystem keeps in-memory state gracefully
   }
+}
+
+/* ================= CLIENT ACCOUNTS ================= */
+function storageGetClient(phone) {
+  const key = normalizePhone(phone);
+  return db.clients.find((c) => c.phone === key) || null;
+}
+
+function storageSetClient(client) {
+  const key = normalizePhone(client.phone);
+  const existing = db.clients.find((c) => c.phone === key);
+  if (existing) {
+    existing.name = client.name || existing.name;
+    if (client.passwordHash) existing.passwordHash = client.passwordHash;
+    existing.updatedAt = new Date().toISOString();
+    return existing;
+  }
+  const record = {
+    phone: key,
+    name: String(client.name || '').trim(),
+    passwordHash: client.passwordHash || '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  db.clients.push(record);
+  return record;
+}
+
+function listClients() {
+  return db.clients;
 }
 
 function publicStatePayload() {
@@ -250,6 +318,101 @@ export function createApp() {
         displayPhone: db.admin.displayPhone
       }
     });
+  });
+
+  /* ================= CLIENT ACCOUNT ENDPOINTS ================= */
+  app.post('/api/client/register', (req, res) => {
+    const { name, phone, password } = req.body || {};
+    const cleanName = String(name || '').trim();
+    const cleanPhone = normalizePhone(phone);
+    const cleanPass = String(password || '');
+
+    if (!cleanName || !cleanPhone || !cleanPass) {
+      return res
+        .status(400)
+        .json({ error: 'Full name, phone number and password are required.' });
+    }
+    if (cleanPhone.length < 7) {
+      return res.status(400).json({ error: 'Please enter a valid phone number.' });
+    }
+    if (cleanPass.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    if (storageGetClient(cleanPhone)) {
+      return res
+        .status(409)
+        .json({ error: 'An account with this phone number already exists.' });
+    }
+
+    const client = storageSetClient({
+      phone: cleanPhone,
+      name: cleanName,
+      passwordHash: hashPassword(cleanPass)
+    });
+    const token = signClientToken(cleanPhone);
+    return res.status(201).json({
+      ok: true,
+      token,
+      client: { name: client.name, phone: client.phone, displayPhone: `+267 ${client.phone}` }
+    });
+  });
+
+  app.post('/api/client/login', (req, res) => {
+    const { phone, password } = req.body || {};
+    const cleanPhone = normalizePhone(phone);
+    if (!cleanPhone || !password) {
+      return res
+        .status(400)
+        .json({ error: 'Phone number and password are required.' });
+    }
+
+    const client = storageGetClient(cleanPhone);
+    if (!client || !client.passwordHash || !verifyPassword(password, client.passwordHash)) {
+      return res.status(401).json({ error: 'Incorrect phone number or password.' });
+    }
+
+    const token = signClientToken(cleanPhone);
+    return res.json({
+      ok: true,
+      token,
+      client: {
+        name: client.name,
+        phone: client.phone,
+        displayPhone: `+267 ${client.phone}`
+      }
+    });
+  });
+
+  app.get('/api/client/session', (req, res) => {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const decoded = verifyClientToken(token);
+    if (!decoded) {
+      return res.status(401).json({ authenticated: false });
+    }
+    const client = storageGetClient(decoded.phone);
+    if (!client) {
+      return res.status(401).json({ authenticated: false });
+    }
+    return res.json({
+      authenticated: true,
+      client: {
+        name: client.name,
+        phone: client.phone,
+        displayPhone: `+267 ${client.phone}`
+      }
+    });
+  });
+
+  app.get('/api/client/bookings', (req, res) => {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const decoded = verifyClientToken(token);
+    if (!decoded) {
+      return res.status(401).json({ error: 'Client authentication required.' });
+    }
+    const mine = db.bookings.filter((b) => normalizePhone(b.clientPhone) === decoded.phone);
+    res.json({ bookings: mine });
   });
 
   /* ================= CATALOG, PROMOTIONS, BOOKINGS & CHAT ================= */
@@ -438,7 +601,31 @@ export function createApp() {
 
   app.post('/api/bookings', (req, res) => {
     const body = req.body || {};
-    if (!body.clientName || !body.styleName || !body.date || !body.time) {
+
+    // Bookings require an account: a signed-in client token or an admin token
+    // (for walk-in / phone bookings recorded by the salon owner).
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const clientAuth = requireClientAuth(req);
+    const adminAuth = verifyAdminToken(token);
+    if (!clientAuth && !adminAuth) {
+      return res
+        .status(401)
+        .json({ error: 'Please sign in to your account to book a service.' });
+    }
+
+    if (!body.styleName || !body.date || !body.time) {
+      return res.status(400).json({ error: 'Missing required booking fields' });
+    }
+
+    // Signed-in clients book with their stored identity — no re-typing.
+    let clientName = String(body.clientName || '').trim();
+    let clientPhone = String(body.clientPhone || '').trim();
+    if (clientAuth) {
+      clientName = clientAuth.name || clientName;
+      clientPhone = clientAuth.phone || clientPhone;
+    }
+    if (!clientName || !clientPhone) {
       return res.status(400).json({ error: 'Missing required booking fields' });
     }
 
@@ -459,8 +646,8 @@ export function createApp() {
 
     const booking = {
       id: body.id || `NBP-${Math.floor(1000 + Math.random() * 9000)}`,
-      clientName: String(body.clientName).trim(),
-      clientPhone: String(body.clientPhone || '').trim(),
+      clientName: clientName,
+      clientPhone: clientPhone,
       styleId: body.styleId || '',
       styleName: body.styleName,
       styleImage: body.styleImage || '',

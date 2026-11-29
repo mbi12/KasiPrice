@@ -125,6 +125,7 @@
           <nav class="desktop-nav" aria-label="Main Navigation">
             <button type="button" class="nav-link active" data-tab="services">Services</button>
             <button type="button" class="nav-link" data-tab="prices">Price List</button>
+            <button type="button" class="nav-link" data-tab="account">Account</button>
             <button type="button" class="nav-link" data-tab="book">Book Chair</button>
             <button type="button" class="nav-link" data-tab="messages">
               Messages
@@ -274,6 +275,172 @@
           </div>
         </section>
 
+        <!-- ==================== VIEW 3: CLIENT ACCOUNT (LOGIN SECTION) ==================== -->
+        <section id="view-account" class="view" aria-label="Client Account">
+          <!-- LOGIN / REGISTER GATE -->
+          <div id="acctGate" class="login-stage">
+            <div class="login-card" id="acctVaultCard">
+              <div class="login-head">
+                <img
+                  src="/images/nicole-logo-light.png"
+                  alt="Nicole Beauty Parlour"
+                  class="login-logo"
+                />
+                <span class="tag-badge">CLIENT ACCOUNT</span>
+                <h2>Nicole Beauty Parlour</h2>
+                <p class="muted-text">
+                  Sign in or create your account to view your appointments and manage your bookings.
+                </p>
+              </div>
+
+              <div class="acct-tabs" id="acctTabs" role="tablist">
+                <button type="button" class="seg-opt active" data-acct-mode="login">Log In</button>
+                <button type="button" class="seg-opt" data-acct-mode="signup">Create Account</button>
+              </div>
+
+              <!-- Log In form -->
+              <form id="acctLoginForm" class="login-form" autocomplete="on">
+                <div class="field">
+                  <label for="acctPhoneInput">Phone Number</label>
+                  <div class="phone-input-wrap">
+                    <span class="dial-prefix">+267</span>
+                    <input
+                      type="tel"
+                      id="acctPhoneInput"
+                      name="phone"
+                      inputmode="tel"
+                      autocomplete="username"
+                      required
+                      placeholder="72 000 000"
+                    />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="acctPasswordInput">Password</label>
+                  <div class="pass-input-wrap">
+                    <input
+                      type="password"
+                      id="acctPasswordInput"
+                      name="password"
+                      autocomplete="current-password"
+                      required
+                      placeholder="Enter password"
+                    />
+                    <button
+                      type="button"
+                      id="toggleAcctPassBtn"
+                      class="eye-toggle"
+                      aria-label="Show or hide password"
+                    >
+                      Show
+                    </button>
+                  </div>
+                </div>
+
+                <div id="acctLoginError" class="alert-error hidden" role="alert"></div>
+
+                <button type="submit" id="acctLoginSubmitBtn" class="btn btn-primary btn-lg full-width">
+                  Log In
+                </button>
+              </form>
+
+              <!-- Create Account form -->
+              <form id="acctSignupForm" class="login-form hidden" autocomplete="on">
+                <div class="field">
+                  <label for="acctNameInput">Full Name</label>
+                  <input
+                    type="text"
+                    id="acctNameInput"
+                    class="input-text"
+                    required
+                    placeholder="e.g. Boitumelo K."
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="acctSignupPhoneInput">Phone Number</label>
+                  <div class="phone-input-wrap">
+                    <span class="dial-prefix">+267</span>
+                    <input
+                      type="tel"
+                      id="acctSignupPhoneInput"
+                      name="phone"
+                      inputmode="tel"
+                      autocomplete="tel"
+                      required
+                      placeholder="72 000 000"
+                    />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="acctSignupPasswordInput">Password</label>
+                  <div class="pass-input-wrap">
+                    <input
+                      type="password"
+                      id="acctSignupPasswordInput"
+                      name="password"
+                      autocomplete="new-password"
+                      required
+                      placeholder="At least 6 characters"
+                    />
+                    <button
+                      type="button"
+                      id="toggleAcctSignupPassBtn"
+                      class="eye-toggle"
+                      aria-label="Show or hide password"
+                    >
+                      Show
+                    </button>
+                  </div>
+                </div>
+
+                <div id="acctSignupError" class="alert-error hidden" role="alert"></div>
+
+                <button
+                  type="submit"
+                  id="acctSignupSubmitBtn"
+                  class="btn btn-primary btn-lg full-width"
+                >
+                  Create Account
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- SIGNED-IN DASHBOARD -->
+          <div id="acctDashboard" class="admin-dashboard hidden">
+            <div class="admin-topbar-card">
+              <div>
+                <div class="admin-status-line">
+                  <span class="status-pill status-completed">Signed In</span>
+                  <span id="acctIdentityBadge" class="muted-text"></span>
+                </div>
+                <h2>My Account</h2>
+              </div>
+              <div class="admin-quick-btns">
+                <button type="button" class="btn btn-primary btn-sm" id="acctBrowseBtn">
+                  Browse Hairstyles
+                </button>
+                <button type="button" class="btn btn-danger-outline btn-sm" id="acctLogoutBtn">
+                  Sign Out
+                </button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>My Appointments</h3>
+                  <p class="muted-text">Your confirmed bookings with Nicole Beauty Parlour.</p>
+                </div>
+              </div>
+              <div id="acctBookingsList" class="admin-list"></div>
+            </div>
+          </div>
+        </section>
+
         <!-- ==================== VIEW 3: BOOK CHAIR & MY BOOKINGS ==================== -->
         <section id="view-book" class="view" aria-label="Book Appointment">
           <div class="page-head">
@@ -416,7 +583,7 @@
             </form>
 
             <!-- Right: Client "My Bookings" Lookup by Phone Number -->
-            <aside class="side-stack">
+            <aside id="bookSideStack" class="side-stack">
               <div class="card">
                 <h3>Check My Appointments</h3>
                 <p class="muted-text mb-12">
@@ -822,6 +989,11 @@
         <button type="button" class="bottom-tab" data-tab="prices">
           <svg viewBox="0 0 22 22" fill="none"><rect x="4" y="3" width="14" height="16" rx="2.2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 8H14.5M7.5 11.5H14.5M7.5 15H11.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           <span>Prices</span>
+        </button>
+
+        <button type="button" class="bottom-tab" data-tab="account">
+          <svg viewBox="0 0 22 22" fill="none"><circle cx="11" cy="8" r="3.4" stroke="currentColor" stroke-width="1.7"/><path d="M4.5 18.5c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span>Account</span>
         </button>
 
         <button type="button" class="bottom-tab" data-tab="book">

@@ -13,6 +13,7 @@ const STORAGE_KEY = 'nicole_beauty_parlour_state_v4';
 const CHANNEL_NAME = 'nicole_beauty_parlour_channel_v4';
 const ADMIN_SESSION_KEY = 'nbp_admin_session_v3';
 const ADMIN_LOCAL_CRED_KEY = 'nbp_admin_offline_cred_v3';
+const CLIENT_SESSION_KEY = 'nbp_client_session_v1';
 
 export function normalizePhoneClient(raw = '') {
   const digits = String(raw).replace(/\D/g, '');
@@ -58,6 +59,7 @@ export class SalonStore {
     this.listeners = new Set();
     this.state = this.loadLocal();
     this.adminSession = this.loadAdminSession();
+    this.clientSession = this.loadClientSession();
     this.channel =
       typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
 
@@ -66,9 +68,130 @@ export class SalonStore {
         if (event.data && event.data.type === 'STATE_UPDATED') {
           this.state = this.loadLocal();
           this.adminSession = this.loadAdminSession();
+          this.clientSession = this.loadClientSession();
           this.emit();
         }
       };
+    }
+  }
+
+  /* ================= CLIENT ACCOUNT SESSION ================= */
+  loadClientSession() {
+    try {
+      const raw = localStorage.getItem(CLIENT_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.authenticated) return parsed;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return { authenticated: false, token: null, client: null };
+  }
+
+  saveClientSession(session) {
+    this.clientSession = session;
+    try {
+      if (session && session.authenticated) {
+        localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(CLIENT_SESSION_KEY);
+      }
+      if (this.channel) {
+        this.channel.postMessage({ type: 'STATE_UPDATED', ts: Date.now() });
+      }
+    } catch {
+      // Ignore
+    }
+    this.emit();
+  }
+
+  isClient() {
+    return Boolean(this.clientSession?.authenticated);
+  }
+
+  getClientAuthHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (this.clientSession?.token) {
+      headers.Authorization = `Bearer ${this.clientSession.token}`;
+    }
+    return headers;
+  }
+
+  async loginClient({ phone, password }) {
+    const cleanPhone = normalizePhoneClient(phone);
+    if (!cleanPhone || !password) {
+      return { ok: false, error: 'Please enter your phone number and password.' };
+    }
+    try {
+      const res = await fetch('/api/client/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleanPhone, password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const session = {
+          authenticated: true,
+          token: data.token,
+          client: data.client || { name: '', phone: cleanPhone, displayPhone: `+267 ${cleanPhone}` }
+        };
+        this.saveClientSession(session);
+        return { ok: true, client: session.client };
+      }
+      return { ok: false, error: data.error || 'Incorrect phone number or password.' };
+    } catch {
+      return { ok: false, error: 'Could not reach the salon. Please try again.' };
+    }
+  }
+
+  async registerClient({ name, phone, password }) {
+    const cleanName = String(name || '').trim();
+    const cleanPhone = normalizePhoneClient(phone);
+    if (!cleanName || !cleanPhone || !password) {
+      return { ok: false, error: 'Please enter your name, phone number and password.' };
+    }
+    try {
+      const res = await fetch('/api/client/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: cleanName, phone: cleanPhone, password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const session = {
+          authenticated: true,
+          token: data.token,
+          client: data.client || {
+            name: cleanName,
+            phone: cleanPhone,
+            displayPhone: `+267 ${cleanPhone}`
+          }
+        };
+        this.saveClientSession(session);
+        return { ok: true, client: session.client };
+      }
+      return { ok: false, error: data.error || 'Could not create your account.' };
+    } catch {
+      return { ok: false, error: 'Could not reach the salon. Please try again.' };
+    }
+  }
+
+  logoutClient() {
+    this.saveClientSession({ authenticated: false, token: null, client: null });
+  }
+
+  async fetchMyBookings() {
+    if (!this.isClient()) return [];
+    try {
+      const res = await fetch('/api/client/bookings', {
+        headers: this.getClientAuthHeaders()
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data.bookings) ? data.bookings : [];
+    } catch {
+      return [];
     }
   }
 
@@ -630,9 +753,17 @@ export class SalonStore {
     });
 
     try {
+      // Send the client token when a client is signed in, or the admin token
+      // for walk-in bookings recorded from the owner portal.
+      const headers = { 'Content-Type': 'application/json' };
+      if (this.isClient()) {
+        Object.assign(headers, this.getClientAuthHeaders());
+      } else if (this.isAdmin()) {
+        Object.assign(headers, this.getAuthHeaders());
+      }
       await fetch('/api/bookings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(booking)
       });
     } catch {

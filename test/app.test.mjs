@@ -104,13 +104,29 @@ test('REST API endpoints support styles, bookings, promotions & two-way messagin
     const createdPromo = await promoRes.json();
     assert.equal(createdPromo.code, 'TEST20');
 
-    // 4. Create booking & verify double-booking conflict protection + depositPaid toggle
-    const bkRes = await fetch(`${base}/api/bookings`, {
+    // 4. Client account: register, then book with the account identity
+    const regRes = await fetch(`${base}/api/client/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-        clientName: 'Test Client',
-        clientPhone: '+267 72 000 111',
+      body: JSON.stringify({
+        name: 'Test Client',
+        phone: '72000111',
+        password: 'secret123'
+      })
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = await regRes.json();
+    assert.equal(regBody.ok, true);
+    assert.ok(regBody.token);
+    assert.equal(regBody.client.phone, '72000111');
+
+    const bkRes = await fetch(`${base}/api/bookings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regBody.token}`
+      },
+      body: JSON.stringify({
         styleName: 'Test Waist Boho Twists',
         stylistId: 'nicole',
         date: '2026-12-19',
@@ -121,14 +137,28 @@ test('REST API endpoints support styles, bookings, promotions & two-way messagin
     assert.equal(bkRes.status, 201);
     const createdBooking = await bkRes.json();
     assert.match(createdBooking.id, /^NBP-/);
+    // Name/phone come from the account, not the request body
+    assert.equal(createdBooking.clientName, 'Test Client');
+    assert.equal(createdBooking.clientPhone, '72000111');
     assert.equal(createdBooking.depositPaid, false);
+
+    // Signed-in client sees only their own bookings
+    const mineRes = await fetch(`${base}/api/client/bookings`, {
+      headers: { Authorization: `Bearer ${regBody.token}` }
+    });
+    assert.equal(mineRes.status, 200);
+    const mineBody = await mineRes.json();
+    assert.equal(mineBody.bookings.length, 1);
+    assert.equal(mineBody.bookings[0].id, createdBooking.id);
 
     // Same braider + date + time must reject with 409 Conflict
     const conflictRes = await fetch(`${base}/api/bookings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regBody.token}`
+      },
       body: JSON.stringify({
-        clientName: 'Second Client',
         styleName: 'Box Braids',
         stylistId: 'nicole',
         date: '2026-12-19',
@@ -167,6 +197,77 @@ test('REST API endpoints support styles, bookings, promotions & two-way messagin
     // Clean up test items
     await fetch(`${base}/api/styles/${createdStyle.id}`, { method: 'DELETE' });
     await fetch(`${base}/api/promotions/${createdPromo.id}`, { method: 'DELETE' });
+  } finally {
+    server.close();
+  }
+});
+
+test('Client account: register, login, session token, own-bookings gating', async () => {
+  const app = createApp();
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Register a new client account
+    const regRes = await fetch(`${base}/api/client/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Grace M', phone: '+267 71 222 333', password: 'gracepass' })
+    });
+    assert.equal(regRes.status, 201);
+    const regBody = await regRes.json();
+    assert.equal(regBody.client.phone, '71222333');
+    const token = regBody.token;
+
+    // Duplicate phone is rejected
+    const dupRes = await fetch(`${base}/api/client/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Other', phone: '71222333', password: 'otherpass' })
+    });
+    assert.equal(dupRes.status, 409);
+
+    // Session check with the registered token
+    const sesRes = await fetch(`${base}/api/client/session`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(sesRes.status, 200);
+    const sesBody = await sesRes.json();
+    assert.equal(sesBody.authenticated, true);
+    assert.equal(sesBody.client.name, 'Grace M');
+
+    // Login with correct credentials
+    const loginRes = await fetch(`${base}/api/client/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '71222333', password: 'gracepass' })
+    });
+    assert.equal(loginRes.status, 200);
+    const loginBody = await loginRes.json();
+    assert.equal(loginBody.ok, true);
+    assert.ok(loginBody.token);
+
+    // Wrong password fails
+    const badRes = await fetch(`${base}/api/client/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '71222333', password: 'wrongpass' })
+    });
+    assert.equal(badRes.status, 401);
+
+    // Client bookings endpoint requires auth
+    const noAuthRes = await fetch(`${base}/api/client/bookings`);
+    assert.equal(noAuthRes.status, 401);
+
+    // Short password is rejected at registration
+    const shortRes = await fetch(`${base}/api/client/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'S', phone: '73000999', password: '123' })
+    });
+    assert.equal(shortRes.status, 400);
   } finally {
     server.close();
   }

@@ -46,6 +46,7 @@ const ui = {
   bookAddOnIds: new Set(),
   appliedPromo: null,
   lookupPhone: '',
+  pendingBookIntent: null,
   // Chat state
   senderMode: 'client',
   pendingChatAttachment: null,
@@ -171,6 +172,9 @@ function switchTab(tabId) {
   }
   if (tabId === 'studio') {
     renderAdminView();
+  }
+  if (tabId === 'account') {
+    renderAccountView();
   }
 }
 
@@ -590,6 +594,14 @@ function lengthLabel(lenId) {
 
 /* ================= VIEW 3: BOOKING & SLOT AVAILABILITY ================= */
 function jumpToBook(styleId, sizeId = 'medium', lengthId = 'midback') {
+  // Clients must have an account to book a service: signed-out visitors are
+  // routed to the login section first, then returned to booking after sign-in.
+  if (!store.isClient()) {
+    ui.pendingBookIntent = { styleId, sizeId: sizeId || 'medium', lengthId: lengthId || 'midback' };
+    switchTab('account');
+    showToast('Please sign in or create your account to book');
+    return;
+  }
   ui.bookStyleId = styleId;
   ui.bookSize = sizeId || 'medium';
   ui.bookLength = lengthId || 'midback';
@@ -627,6 +639,60 @@ function renderBookingView() {
   if (!styles.some((s) => s.id === ui.bookStyleId) && styles[0]) {
     ui.bookStyleId = styles[0].id;
   }
+
+  // Booking requires a client account — signed-out visitors see a sign-in gate.
+  const bookingForm = document.getElementById('bookingForm');
+  const bookingGrid = document.getElementById('bookingGrid');
+  if (bookingGrid) {
+    const signedIn = store.isClient();
+    let gate = document.getElementById('bookSignInGate');
+    if (!signedIn) {
+      bookingForm?.classList.add('hidden');
+      document.getElementById('bookSideStack')?.classList.add('hidden');
+      if (!gate) {
+        gate = document.createElement('div');
+        gate.id = 'bookSignInGate';
+        gate.className = 'signin-gate-card';
+        gate.innerHTML = `
+          <div class="signin-gate-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="8" r="3.4" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M5.5 18.5c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h3>Sign in to book your chair</h3>
+          <p class="muted-text">
+            Bookings are tied to your client account. Sign in or create an account to reserve your appointment.
+          </p>
+          <button type="button" class="btn btn-primary btn-lg" id="bookGoSignInBtn">
+            Go to Sign In
+          </button>`;
+        bookingGrid.prepend(gate);
+        document.getElementById('bookGoSignInBtn')?.addEventListener('click', () => {
+          switchTab('account');
+        });
+      }
+      return;
+    }
+    gate?.remove();
+    bookingForm?.classList.remove('hidden');
+  }
+
+  // Signed-in clients book with their account identity — prefill & lock it.
+  if (store.isClient()) {
+    const client = store.clientSession?.client || {};
+    const nameInp = document.getElementById('clientNameInput');
+    const phoneInp = document.getElementById('clientPhoneInput');
+    if (nameInp) {
+      nameInp.value = client.name || '';
+      nameInp.readOnly = true;
+    }
+    if (phoneInp) {
+      phoneInp.value = client.phone || '';
+      phoneInp.readOnly = true;
+    }
+  }
+
   ensureOpenTimeSlot();
 
   const { style, basePrice, addOnsTotal, discount, total } = getBookingCalculation();
@@ -1550,6 +1616,104 @@ function renderAll() {
   renderBookingView();
   renderMessenger();
   renderAdminView();
+  renderAccountView();
+}
+
+/* ================= VIEW: CLIENT ACCOUNT ================= */
+function renderAccountView() {
+  const gate = document.getElementById('acctGate');
+  const dashboard = document.getElementById('acctDashboard');
+  if (!gate || !dashboard) return;
+
+  if (store.isClient()) {
+    gate.classList.add('hidden');
+    dashboard.classList.remove('hidden');
+    const client = store.clientSession?.client || {};
+    const badge = document.getElementById('acctIdentityBadge');
+    if (badge) badge.textContent = `${client.name || 'Client'} • ${client.displayPhone || `+267 ${client.phone || ''}`}`;
+    renderClientBookings();
+  } else {
+    gate.classList.remove('hidden');
+    dashboard.classList.add('hidden');
+  }
+}
+
+function switchAcctMode(mode) {
+  const tabs = document.getElementById('acctTabs');
+  if (tabs) {
+    tabs.querySelectorAll('[data-acct-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.acctMode === mode);
+    });
+  }
+  const loginForm = document.getElementById('acctLoginForm');
+  const signupForm = document.getElementById('acctSignupForm');
+  if (loginForm) loginForm.classList.toggle('hidden', mode !== 'login');
+  if (signupForm) signupForm.classList.toggle('hidden', mode !== 'signup');
+}
+
+function showAcctError(formId, errorId, message) {
+  const errEl = document.getElementById(errorId);
+  if (errEl) {
+    errEl.textContent = message;
+    errEl.classList.remove('hidden');
+    const card = document.getElementById('acctVaultCard');
+    card?.classList.add('shake');
+    setTimeout(() => card?.classList.remove('shake'), 400);
+  }
+  const form = document.getElementById(formId);
+  form?.querySelectorAll('input').forEach((inp) => inp.focus());
+}
+
+function clearAcctError(errorId) {
+  const errEl = document.getElementById(errorId);
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+}
+
+async function renderClientBookings() {
+  const listEl = document.getElementById('acctBookingsList');
+  if (!listEl) return;
+
+  const client = store.clientSession?.client || {};
+  const localMine = store.state.bookings.filter(
+    (b) => normalizePhoneClient(b.clientPhone) === normalizePhoneClient(client.phone)
+  );
+
+  const serverMine = await store.fetchMyBookings();
+  const merged = serverMine.length
+    ? [...serverMine, ...localMine.filter((b) => !serverMine.some((s) => s.id === b.id))]
+    : localMine;
+
+  if (!merged.length) {
+    listEl.innerHTML = `<p class="muted-text" style="padding:8px 4px;">
+      No appointments yet. Tap <strong>Browse Hairstyles</strong> to book your first visit.
+    </p>`;
+    return;
+  }
+
+  listEl.innerHTML = merged
+    .map((b) => {
+      const sz = SIZE_OPTIONS.find((x) => x.id === b.size) || {};
+      const ln = LENGTH_OPTIONS.find((x) => x.id === b.length) || {};
+      return `
+      <div class="admin-row">
+        <div class="admin-row-main">
+          <div class="admin-row-title">${esc(b.styleName || 'Hairstyle')}</div>
+          <div class="muted-text">
+            ${esc(b.sizeLabel || sz.label || '')} • ${esc(b.lengthLabel || ln.label || '')}
+            ${b.stylistName ? ` • ${esc(b.stylistName)}` : ''}
+          </div>
+          <div class="muted-text">${esc(b.date)} at ${esc(b.time)}</div>
+        </div>
+        <div class="admin-row-side">
+          <span class="status-pill status-${getStatusSlug(b.status) || 'confirmed'}">${esc(b.status || 'Confirmed')}</span>
+          <strong>${formatPula(b.total)}</strong>
+        </div>
+      </div>`;
+    })
+    .join('');
 }
 
 /* ================= GLOBAL EVENTS ================= */
@@ -2089,6 +2253,97 @@ function bindEvents() {
     showToast('Admin credentials updated');
     renderAll();
   });
+
+  /* ================= CLIENT ACCOUNT HANDLERS ================= */
+  // Log In / Create Account tab switch
+  document.getElementById('acctTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-acct-mode]');
+    if (btn) switchAcctMode(btn.dataset.acctMode);
+  });
+
+  // Password show/hide toggles
+  const toggleAcctPass = (btnId, inputId) => {
+    document.getElementById(btnId)?.addEventListener('click', (e) => {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+      e.currentTarget.textContent = inp.type === 'password' ? 'Show' : 'Hide';
+    });
+  };
+  toggleAcctPass('toggleAcctPassBtn', 'acctPasswordInput');
+  toggleAcctPass('toggleAcctSignupPassBtn', 'acctSignupPasswordInput');
+
+  // Log In submit
+  document.getElementById('acctLoginForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const phone = document.getElementById('acctPhoneInput')?.value.trim() || '';
+    const password = document.getElementById('acctPasswordInput')?.value || '';
+    clearAcctError('acctLoginForm', 'acctLoginError');
+
+    const btn = document.getElementById('acctLoginSubmitBtn');
+    if (btn) btn.disabled = true;
+    const res = await store.loginClient({ phone, password });
+    if (btn) btn.disabled = false;
+
+    if (!res.ok) {
+      showAcctError('acctLoginForm', 'acctLoginError', res.error);
+      return;
+    }
+
+    document.getElementById('acctPhoneInput').value = '';
+    document.getElementById('acctPasswordInput').value = '';
+    showToast(`Welcome back, ${res.client.name}!`);
+    afterClientSignIn();
+  });
+
+  // Create Account submit
+  document.getElementById('acctSignupForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('acctNameInput')?.value.trim() || '';
+    const phone = document.getElementById('acctSignupPhoneInput')?.value.trim() || '';
+    const password = document.getElementById('acctSignupPasswordInput')?.value || '';
+    clearAcctError('acctSignupForm', 'acctSignupError');
+
+    const btn = document.getElementById('acctSignupSubmitBtn');
+    if (btn) btn.disabled = true;
+    const res = await store.registerClient({ name, phone, password });
+    if (btn) btn.disabled = false;
+
+    if (!res.ok) {
+      showAcctError('acctSignupForm', 'acctSignupError', res.error);
+      return;
+    }
+
+    document.getElementById('acctNameInput').value = '';
+    document.getElementById('acctSignupPhoneInput').value = '';
+    document.getElementById('acctSignupPasswordInput').value = '';
+    showToast(`Account created — welcome, ${res.client.name}!`);
+    afterClientSignIn();
+  });
+
+  // Sign Out
+  document.getElementById('acctLogoutBtn')?.addEventListener('click', () => {
+    store.logoutClient();
+    showToast('Signed out');
+    switchTab('services');
+  });
+
+  // Browse Hairstyles from the account dashboard
+  document.getElementById('acctBrowseBtn')?.addEventListener('click', () => {
+    switchTab('services');
+  });
+}
+
+// After a successful client sign-in: honour a pending booking intent,
+// otherwise land on the hairstyles (client-side catalog).
+function afterClientSignIn() {
+  if (ui.pendingBookIntent) {
+    const intent = ui.pendingBookIntent;
+    ui.pendingBookIntent = null;
+    jumpToBook(intent.styleId, intent.sizeId, intent.lengthId);
+    return;
+  }
+  switchTab('services');
 }
 
 /* ================= SCREEN RESOLUTION & ANIMATED LOGO STARTUP ENGINE ================= */
@@ -2185,6 +2440,12 @@ function init() {
   store.subscribe(() => renderAll());
   renderAll();
   store.syncFromServer();
+
+  // After the loading page, signed-out clients land on the login section
+  // — it leads to the client side where they see the hairstyles and can book.
+  if (!store.isClient()) {
+    switchTab('account');
+  }
 
   // Hash routing: visiting /#admin (or /#studio) opens the Admin login gate
   // directly — no topbar button needed. Admin signs in with phone number + password.
