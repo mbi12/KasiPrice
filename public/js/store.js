@@ -12,6 +12,7 @@ import {
 const STORAGE_KEY = 'nicole_beauty_parlour_state_v5';
 const CHANNEL_NAME = 'nicole_beauty_parlour_channel_v4';
 const ADMIN_SESSION_KEY = 'nbp_admin_session_v3';
+const CLIENT_SESSION_KEY = 'nbp_client_session_v1';
 // Legacy keys from older app versions that are no longer read. They are removed
 // once on startup so stale client data and the old offline credential entry
 // do not linger in the browser.
@@ -45,6 +46,7 @@ export class SalonStore {
     this.listeners = new Set();
     this.state = this.loadLocal();
     this.adminSession = this.loadAdminSession();
+    this.clientSession = this.loadClientSession();
     this.channel =
       typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
 
@@ -53,6 +55,7 @@ export class SalonStore {
         if (event.data && event.data.type === 'STATE_UPDATED') {
           this.state = this.loadLocal();
           this.adminSession = this.loadAdminSession();
+          this.clientSession = this.loadClientSession();
           this.emit();
         }
       };
@@ -107,12 +110,78 @@ export class SalonStore {
     return Boolean(this.adminSession?.authenticated);
   }
 
+  isClient() {
+    return Boolean(this.clientSession?.authenticated);
+  }
+
   getAuthHeaders() {
     const headers = { 'Content-Type': 'application/json' };
+    // The admin token grants owner rights; otherwise a signed-in client token
+    // is sent so client-authenticated routes work.
     if (this.adminSession?.token) {
       headers.Authorization = `Bearer ${this.adminSession.token}`;
+    } else if (this.clientSession?.token) {
+      headers.Authorization = `Bearer ${this.clientSession.token}`;
     }
     return headers;
+  }
+
+  loadClientSession() {
+    try {
+      const raw = localStorage.getItem(CLIENT_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.authenticated && parsed.token) return parsed;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return { authenticated: false, token: null, client: null };
+  }
+
+  saveClientSession(session, remember = true) {
+    this.clientSession = session;
+    try {
+      localStorage.removeItem(CLIENT_SESSION_KEY);
+      if (session && session.authenticated) {
+        const target = remember ? localStorage : sessionStorage;
+        target.setItem(CLIENT_SESSION_KEY, JSON.stringify(session));
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  logoutClient() {
+    this.saveClientSession({ authenticated: false, token: null, client: null }, true);
+  }
+
+  async loginClient({ phone, password, remember = true }) {
+    const cleanPhone = normalizePhoneClient(phone);
+    if (!cleanPhone || !password) {
+      return { ok: false, error: 'Please enter your phone number and password.' };
+    }
+    try {
+      const res = await fetch('/api/client/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleanPhone, password })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const session = {
+          authenticated: true,
+          token: data.token,
+          client: data.client || { name: '', phone: cleanPhone, displayPhone: `+267 ${cleanPhone}` }
+        };
+        this.saveClientSession(session, remember);
+        return { ok: true, client: session.client };
+      }
+      const errData = await res.json().catch(() => ({}));
+      return { ok: false, error: errData.error || 'Incorrect phone number or password.' };
+    } catch {
+      return { ok: false, error: 'Cannot reach the server. Please try again.' };
+    }
   }
 
   async loginAdmin({ phone, password, remember = true }) {
@@ -489,6 +558,15 @@ export class SalonStore {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone })
     });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.bookings) ? data.bookings : [];
+  }
+
+  // Bookings for the currently signed-in client (token-gated on the server).
+  async fetchMyBookings() {
+    if (!this.isClient()) return [];
+    const res = await fetch('/api/client/bookings', { headers: this.getAuthHeaders() });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data.bookings) ? data.bookings : [];
