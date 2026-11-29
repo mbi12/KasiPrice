@@ -167,6 +167,7 @@
             <button type="button" class="nav-link active" data-tab="services">Services</button>
             <button type="button" class="nav-link" data-tab="prices">Price List</button>
             <button type="button" class="nav-link" data-tab="book">Book Chair</button>
+            <button type="button" class="nav-link" data-tab="account">Account</button>
             <button type="button" class="nav-link" data-tab="messages">
               Contact
               <span id="desktopUnreadBadge" class="count-pill hidden">0</span>
@@ -492,58 +493,24 @@
                     <span class="status-pill status-completed">Signed In</span>
                     <span id="clientSessionName" class="muted-text"></span>
                   </div>
-                  <button type="button" class="btn btn-secondary btn-sm full-width mt-12" id="clientLogoutBtn">
-                    Sign Out
-                  </button>
+                  <div class="form-row-2 mt-12">
+                    <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="account">
+                      My Account
+                    </button>
+                    <button type="button" class="btn btn-danger-outline btn-sm" id="clientLogoutBtn">
+                      Sign Out
+                    </button>
+                  </div>
                 </div>
 
-                <!-- Client login (phone + password only) -->
-                <form id="clientLoginForm" class="login-form hidden">
-                  <div class="field">
-                    <label for="clientLoginPhone">Phone Number</label>
-                    <input
-                      type="tel"
-                      id="clientLoginPhone"
-                      class="input-text"
-                      required
-                      placeholder="Your phone number"
-                    />
-                  </div>
-                  <div class="field">
-                    <label for="clientLoginPassword">Password</label>
-                    <div class="pass-input-wrap">
-                      <input
-                        type="password"
-                        id="clientLoginPassword"
-                        class="input-text"
-                        autocomplete="current-password"
-                        required
-                        placeholder="Your password"
-                      />
-                      <button
-                        type="button"
-                        id="toggleClientLoginPassBtn"
-                        class="eye-toggle"
-                        aria-label="Show or hide password"
-                      >
-                        Show
-                      </button>
-                    </div>
-                  </div>
-                  <div id="clientLoginError" class="alert-error hidden" role="alert"></div>
-                  <button type="submit" id="clientLoginSubmitBtn" class="btn btn-primary btn-lg full-width">
-                    Sign In
-                  </button>
-                </form>
-
-                <!-- Not signed in: toggle + phone lookup -->
+                <!-- Sign-in link (full login panel lives in the Account tab) -->
                 <div id="clientLookupBlock">
                   <p class="muted-text mb-12">
-                    Sign in with your phone number and password, or enter your phone
-                    number to look up your appointments.
+                    Sign in to your account to manage appointments, or enter your
+                    phone number to look up your bookings.
                   </p>
-                  <button type="button" class="btn btn-secondary btn-sm full-width mb-12" id="clientLoginToggleBtn">
-                    Sign In
+                  <button type="button" class="btn btn-primary btn-sm full-width mb-12" data-goto-tab="account">
+                    Sign In to Account
                   </button>
                   <div class="promo-row">
                     <input
@@ -615,6 +582,155 @@
               <button type="button" class="btn btn-secondary full-width mt-14" data-goto-tab="book">
                 Book an Appointment
               </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== VIEW 4B: CLIENT ACCOUNT (Facebook-style login) ==================== -->
+        <section id="view-account" class="view" aria-label="Client Account">
+          <div class="login-stage">
+            <!-- STATE A: LOGIN / SIGN-UP PANEL -->
+            <div id="acctStage">
+              <div class="login-card" id="acctLoginCard">
+                <div class="login-head">
+                  <img
+                    src="/images/nicole-logo-light.png"
+                    alt="Nicole Beauty Parlour"
+                    class="login-logo"
+                  />
+                  <span class="tag-badge">CLIENT ACCOUNT</span>
+                  <h2>Nicole Beauty Parlour</h2>
+                  <p class="muted-text">
+                    Sign in or create your account to view your appointments and manage your bookings.
+                  </p>
+                </div>
+
+                <!-- Log In / Create Account tabs -->
+                <div class="seg-tabs" id="acctTabs" role="tablist">
+                  <button type="button" class="seg-tab active" data-acct-mode="login" role="tab">
+                    Log In
+                  </button>
+                  <button type="button" class="seg-tab" data-acct-mode="signup" role="tab">
+                    Create Account
+                  </button>
+                </div>
+
+                <!-- Log In form (phone + password only) -->
+                <form id="acctLoginForm" class="login-form">
+                  <div class="field">
+                    <label for="acctLoginPhone">Phone Number</label>
+                    <div class="phone-input-wrap">
+                      <span class="dial-prefix">+267</span>
+                      <input
+                        type="tel"
+                        id="acctLoginPhone"
+                        class="input-text"
+                        inputmode="tel"
+                        autocomplete="username"
+                        required
+                        placeholder="Your phone number"
+                      />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="acctLoginPassword">Password</label>
+                    <div class="pass-input-wrap">
+                      <input
+                        type="password"
+                        id="acctLoginPassword"
+                        class="input-text"
+                        autocomplete="current-password"
+                        required
+                        placeholder="Your password"
+                      />
+                      <button type="button" id="toggleAcctLoginPassBtn" class="eye-toggle" aria-label="Show or hide password">
+                        Show
+                      </button>
+                    </div>
+                  </div>
+                  <div id="acctLoginError" class="alert-error hidden" role="alert"></div>
+                  <button type="submit" id="acctLoginSubmitBtn" class="btn btn-primary btn-lg full-width">
+                    Log In
+                  </button>
+                </form>
+
+                <!-- Create Account form -->
+                <form id="acctSignupForm" class="login-form hidden">
+                  <div class="field">
+                    <label for="acctSignupName">Full Name</label>
+                    <input
+                      type="text"
+                      id="acctSignupName"
+                      class="input-text"
+                      autocomplete="name"
+                      required
+                      placeholder="Your full name"
+                    />
+                  </div>
+                  <div class="field">
+                    <label for="acctSignupPhone">Phone Number</label>
+                    <div class="phone-input-wrap">
+                      <span class="dial-prefix">+267</span>
+                      <input
+                        type="tel"
+                        id="acctSignupPhone"
+                        class="input-text"
+                        inputmode="tel"
+                        autocomplete="username"
+                        required
+                        placeholder="Your phone number"
+                      />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="acctSignupPassword">Password</label>
+                    <div class="pass-input-wrap">
+                      <input
+                        type="password"
+                        id="acctSignupPassword"
+                        class="input-text"
+                        autocomplete="new-password"
+                        required
+                        placeholder="At least 6 characters"
+                      />
+                      <button type="button" id="toggleAcctSignupPassBtn" class="eye-toggle" aria-label="Show or hide password">
+                        Show
+                      </button>
+                    </div>
+                  </div>
+                  <div id="acctSignupError" class="alert-error hidden" role="alert"></div>
+                  <button type="submit" id="acctSignupSubmitBtn" class="btn btn-primary btn-lg full-width">
+                    Create Account
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <!-- STATE B: SIGNED-IN ACCOUNT DASHBOARD -->
+            <div id="acctDash" class="account-dashboard hidden">
+              <div class="admin-topbar-card">
+                <div>
+                  <div class="admin-status-line">
+                    <span class="status-pill status-completed">Signed In</span>
+                    <span id="acctProfileName" class="muted-text"></span>
+                  </div>
+                  <h2>My Account</h2>
+                  <p class="muted-text" id="acctProfilePhone"></p>
+                </div>
+                <div class="admin-quick-btns">
+                  <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="book">
+                    Book Appointment
+                  </button>
+                  <button type="button" class="btn btn-danger-outline btn-sm" id="acctLogoutBtn">
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>My Appointments</h3>
+                <div id="acctBookingsList" class="bookings-mini-stack mt-14"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -965,6 +1081,14 @@
         <button type="button" class="bottom-tab" data-tab="book">
           <svg viewBox="0 0 22 22" fill="none"><rect x="3" y="4.5" width="16" height="14.5" rx="2.2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 2.8V6M14.5 2.8V6M3 9H19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           <span>Book</span>
+        </button>
+
+        <button type="button" class="bottom-tab" data-tab="account">
+          <div class="rel-icon">
+            <svg viewBox="0 0 22 22" fill="none"><circle cx="11" cy="7.5" r="3.4" stroke="currentColor" stroke-width="1.7"/><path d="M4.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span id="acctBadgeDot" class="badge-dot hidden">0</span>
+          </div>
+          <span>Account</span>
         </button>
 
         <button type="button" class="bottom-tab" data-tab="messages">

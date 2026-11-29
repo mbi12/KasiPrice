@@ -188,6 +188,8 @@ function switchTab(tabId) {
 
   if (tabId === 'studio') {
     renderAdminView();
+  } else if (tabId === 'account') {
+    renderAccountView();
   }
 }
 
@@ -876,7 +878,6 @@ async function renderClientBookingsLookup() {
   const listEl = document.getElementById('clientBookingsList');
   const lookupInp = document.getElementById('lookupPhoneInput');
   const sessionBar = document.getElementById('clientSessionBar');
-  const loginForm = document.getElementById('clientLoginForm');
   const lookupBlock = document.getElementById('clientLookupBlock');
   const sessionName = document.getElementById('clientSessionName');
   if (!listEl) return;
@@ -884,9 +885,8 @@ async function renderClientBookingsLookup() {
   const signedIn = store.isClient();
   const clientPhone = store.clientSession?.client?.phone || '';
 
-  // Toggle the session UI: signed-in bar vs login form / phone lookup.
+  // Toggle the session UI: signed-in bar vs phone lookup (login lives in the Account tab).
   if (sessionBar) sessionBar.classList.toggle('hidden', !signedIn);
-  if (loginForm) loginForm.classList.toggle('hidden', signedIn);
   if (lookupBlock) lookupBlock.classList.toggle('hidden', signedIn);
   if (sessionName) {
     const c = store.clientSession?.client;
@@ -956,6 +956,82 @@ async function renderClientBookingsLookup() {
         await store.updateBookingStatus(btn.dataset.cancelBk, { status: 'Cancelled' }, cleanLookup);
         showToast('Appointment cancelled & time slot released');
         await renderClientBookingsLookup();
+        await renderBookingView();
+      } catch (err) {
+        showToast(err.message || 'Could not cancel the appointment');
+      }
+    });
+  });
+  listEl.querySelectorAll('[data-msg-booking]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchTab('messages');
+    });
+  });
+}
+
+// Facebook-style client account panel: login / sign-up when signed out,
+// a personal dashboard (profile + bookings) when signed in.
+async function renderAccountView() {
+  const stage = document.getElementById('acctStage');
+  const dash = document.getElementById('acctDash');
+  const signedIn = store.isClient();
+
+  if (stage) stage.classList.toggle('hidden', signedIn);
+  if (dash) dash.classList.toggle('hidden', !signedIn);
+  if (!signedIn) return;
+
+  const c = store.clientSession?.client || {};
+  const nameEl = document.getElementById('acctProfileName');
+  const phoneEl = document.getElementById('acctProfilePhone');
+  if (nameEl) nameEl.textContent = c.name ? `${c.name} • +267 ${c.phone}` : `+267 ${c.phone}`;
+  if (phoneEl) phoneEl.textContent = `Account phone: +267 ${c.phone}`;
+
+  const listEl = document.getElementById('acctBookingsList');
+  if (!listEl) return;
+
+  const matches = await store.fetchMyBookings();
+  const cleanPhone = normalizePhoneClient(c.phone || '');
+  if (!matches.length) {
+    listEl.innerHTML = `<p class="muted-text">You have no appointments yet. <button type="button" class="link-btn" data-goto-tab="book">Book your first appointment</button></p>`;
+    return;
+  }
+
+  listEl.innerHTML = matches
+    .map(
+      (b) => `
+      <div class="client-bk-card">
+        <div class="client-bk-head">
+          <strong>${esc(b.id)}</strong>
+          <span class="status-pill status-${getStatusSlug(b.status)}">${esc(b.status)}</span>
+        </div>
+        <div>
+          <strong style="display:block;font-size:13.5px;">${esc(b.styleName)}</strong>
+          <span class="muted-text">${esc(b.date)} at ${esc(b.time)} • ${esc(b.stylistName)} • ${formatPula(b.total)}</span>
+        </div>
+        <div class="form-row-2">
+          <button type="button" class="btn btn-secondary btn-sm" data-open-receipt="${esc(b.id)}">Receipt</button>
+          ${
+            b.status !== 'Cancelled' && b.status !== 'Completed'
+              ? `<button type="button" class="btn btn-danger-outline btn-sm" data-cancel-bk="${esc(b.id)}">Cancel</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" data-msg-booking="${esc(b.id)}">Contact</button>`
+          }
+        </div>
+      </div>`
+    )
+    .join('');
+
+  listEl.querySelectorAll('[data-open-receipt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const bk = matches.find((x) => x.id === btn.dataset.openReceipt);
+      if (bk) openReceiptModal(bk);
+    });
+  });
+  listEl.querySelectorAll('[data-cancel-bk]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await store.updateBookingStatus(btn.dataset.cancelBk, { status: 'Cancelled' }, cleanPhone);
+        showToast('Appointment cancelled & time slot released');
+        await renderAccountView();
         await renderBookingView();
       } catch (err) {
         showToast(err.message || 'Could not cancel the appointment');
@@ -1634,6 +1710,7 @@ async function renderAll() {
   renderPricesView();
   await renderBookingView();
   renderContact();
+  await renderAccountView();
   await renderAdminView();
 }
 
@@ -1787,15 +1864,7 @@ function bindEvents() {
     await renderClientBookingsLookup();
   });
 
-  // ---- Client login (phone + password only) ----
-  document.getElementById('clientLoginToggleBtn')?.addEventListener('click', () => {
-    const form = document.getElementById('clientLoginForm');
-    const block = document.getElementById('clientLookupBlock');
-    if (form) form.classList.remove('hidden');
-    if (block) block.classList.add('hidden');
-    document.getElementById('clientLoginPhone')?.focus();
-  });
-
+  // Booking-form password show/hide (one-time "set password on first booking")
   document.getElementById('toggleClientPassBtn')?.addEventListener('click', (e) => {
     const inp = document.getElementById('clientPasswordInput');
     if (!inp) return;
@@ -1804,20 +1873,42 @@ function bindEvents() {
     e.currentTarget.textContent = show ? 'Hide' : 'Show';
   });
 
-  document.getElementById('toggleClientLoginPassBtn')?.addEventListener('click', (e) => {
-    const inp = document.getElementById('clientLoginPassword');
+  // ---- Account panel: Log In / Create Account tabs ----
+  document.getElementById('acctTabs')?.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-acct-mode]');
+    if (!tab) return;
+    const mode = tab.dataset.acctMode;
+    document.querySelectorAll('#acctTabs [data-acct-mode]').forEach((t) => {
+      t.classList.toggle('active', t === tab);
+    });
+    const loginForm = document.getElementById('acctLoginForm');
+    const signupForm = document.getElementById('acctSignupForm');
+    if (loginForm) loginForm.classList.toggle('hidden', mode !== 'login');
+    if (signupForm) signupForm.classList.toggle('hidden', mode !== 'signup');
+  });
+
+  document.getElementById('toggleAcctLoginPassBtn')?.addEventListener('click', (e) => {
+    const inp = document.getElementById('acctLoginPassword');
     if (!inp) return;
     const show = inp.type === 'password';
     inp.type = show ? 'text' : 'password';
     e.currentTarget.textContent = show ? 'Hide' : 'Show';
   });
 
-  document.getElementById('clientLoginForm')?.addEventListener('submit', async (e) => {
+  document.getElementById('toggleAcctSignupPassBtn')?.addEventListener('click', (e) => {
+    const inp = document.getElementById('acctSignupPassword');
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    e.currentTarget.textContent = show ? 'Hide' : 'Show';
+  });
+
+  document.getElementById('acctLoginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const phone = document.getElementById('clientLoginPhone')?.value.trim() || '';
-    const password = document.getElementById('clientLoginPassword')?.value || '';
-    const errEl = document.getElementById('clientLoginError');
-    const btn = document.getElementById('clientLoginSubmitBtn');
+    const phone = document.getElementById('acctLoginPhone')?.value.trim() || '';
+    const password = document.getElementById('acctLoginPassword')?.value || '';
+    const errEl = document.getElementById('acctLoginError');
+    const btn = document.getElementById('acctLoginSubmitBtn');
     if (errEl) errEl.classList.add('hidden');
     if (btn) btn.disabled = true;
     const res = await store.loginClient({ phone, password });
@@ -1832,12 +1923,46 @@ function bindEvents() {
     ui.lookupPhone = res.client?.phone || phone;
     store.saveClientPhone(ui.lookupPhone);
     showToast(`Welcome back, ${res.client?.name || 'client'}`);
+    await renderAccountView();
     await renderBookingView();
+  });
+
+  document.getElementById('acctSignupForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('acctSignupName')?.value.trim() || '';
+    const phone = document.getElementById('acctSignupPhone')?.value.trim() || '';
+    const password = document.getElementById('acctSignupPassword')?.value || '';
+    const errEl = document.getElementById('acctSignupError');
+    const btn = document.getElementById('acctSignupSubmitBtn');
+    if (errEl) errEl.classList.add('hidden');
+    if (btn) btn.disabled = true;
+    const res = await store.registerClient({ name, phone, password });
+    if (btn) btn.disabled = false;
+    if (!res.ok) {
+      if (errEl) {
+        errEl.textContent = res.error || 'Could not create your account.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    ui.lookupPhone = res.client?.phone || phone;
+    store.saveClientPhone(ui.lookupPhone);
+    showToast(`Account created — welcome, ${res.client?.name || 'client'}`);
+    await renderAccountView();
+    await renderBookingView();
+  });
+
+  document.getElementById('acctLogoutBtn')?.addEventListener('click', () => {
+    store.logoutClient();
+    showToast('Signed out');
+    renderAccountView();
+    renderBookingView();
   });
 
   document.getElementById('clientLogoutBtn')?.addEventListener('click', () => {
     store.logoutClient();
     showToast('Signed out');
+    renderAccountView();
     renderBookingView();
   });
 
