@@ -2400,6 +2400,12 @@ function init() {
   fillCategorySelects();
   store.subscribe(() => renderAll());
   renderAll();
+  // "Like Facebook": when the client is not signed in, offer the login
+  // panel first thing after the loading page — open the Account view
+  // directly instead of landing on Services.
+  if (!store.isClient()) {
+    switchTab('account');
+  }
   store.syncFromServer();
   startAdminBookingPolling();
 
